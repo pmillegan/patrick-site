@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import HomeFollowRows from "@/components/home-follow-rows";
+import QuestLink from "@/components/quest-link";
 import UntoilLinkedInFollowRow from "@/components/untoil-linkedin-follow-row";
+import { cashGameHost } from "@/data/site";
 import { defaultSiteDescription, socialMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = {
@@ -16,6 +18,30 @@ export const metadata: Metadata = {
 };
 
 const cardClass = "w-full rounded-2xl border border-rule bg-white/60 p-4 shadow-sm sm:p-6 dark:bg-white/5";
+
+function QuestHeading({
+  label,
+  children,
+}: {
+  label: "Main Quest" | "Side Quest";
+  children: React.ReactNode;
+}) {
+  const dot = label === "Main Quest"
+    ? "bg-[#659830] ring-highlight dark:bg-accent"
+    : "bg-[#c18a24] ring-[#fae9bb] dark:bg-[#f4cf80] dark:ring-[#574327]";
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+      <h3 className="flex items-center gap-2.5 text-xl font-semibold tracking-tight sm:text-2xl">
+        {children}
+      </h3>
+      <p className="flex items-center gap-2.5 text-sm text-muted">
+        <span className={`size-2 rounded-full ring-4 ${dot}`} />
+        {label}
+      </p>
+    </div>
+  );
+}
 
 export default function Home() {
   return (
@@ -75,29 +101,43 @@ export default function Home() {
         </div>
       </section>
 
+      <h2 className="pt-4 text-2xl font-semibold tracking-tight sm:pt-6 sm:text-3xl">
+        Currently building:
+      </h2>
+
       <section className={cardClass}>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <h2 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
-            <Image
-              src="/untoil-logo.png"
-              alt=""
-              width={28}
-              height={28}
-              className="size-7 rounded-lg rounded-br-none dark:invert"
-            />
-            Untoil
-          </h2>
-          <p className="flex items-center gap-2.5 text-sm text-muted">
-            <span className="size-2 rounded-full bg-[#659830] ring-4 ring-highlight dark:bg-accent" />
-            Currently building
-          </p>
-        </div>
+        <QuestHeading label="Main Quest">
+          <Image
+            src="/untoil-logo.png"
+            alt=""
+            width={28}
+            height={28}
+            className="size-7 rounded-lg rounded-br-none dark:invert"
+          />
+          Untoil
+        </QuestHeading>
         <p className="mt-3 mb-4 text-base leading-relaxed text-pretty text-copy">
           Untoil&apos;s agents find organizational toil, price what it costs in hours and
           dollars, and surface the most expensive problems so a team knows what to fix
           next.
         </p>
         <UntoilLinkedInFollowRow />
+      </section>
+
+      <section className={cardClass}>
+        <QuestHeading label="Side Quest">
+          <Image src={cashGameHost.iconImageUrl} alt="" width={28} height={28} />
+          {cashGameHost.name}
+        </QuestHeading>
+        <p className="mt-3 mb-4 text-base leading-relaxed text-pretty text-copy">
+          I host poker nights, so I built the tool I always wanted! It tracks
+          buy-ins and figures out who owes what after the last hand. So far,
+          200+ hosts have used it to collect $100K+ in buy-ins.
+        </p>
+        <QuestLink href={cashGameHost.url} action="Visit">
+          <Image src={cashGameHost.iconImageUrl} alt="" width={16} height={16} />
+          Visit {cashGameHost.name}
+        </QuestLink>
       </section>
     </main>
   );

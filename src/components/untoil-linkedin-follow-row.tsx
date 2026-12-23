@@ -1,9 +1,5 @@
-"use client";
-
 import Image from "next/image";
-import { useState } from "react";
-
-type RowId = "linkedin" | "visit";
+import QuestLink from "@/components/quest-link";
 
 function LinkedInIcon() {
   return (
@@ -25,57 +21,17 @@ function UntoilMark() {
   );
 }
 
-const rows: Array<{
-  id: RowId;
-  label: string;
-  href: string;
-  pill: string;
-  icon: "linkedin" | "untoil";
-}> = [
-  {
-    id: "linkedin",
-    label: "company/untoil",
-    href: "https://www.linkedin.com/company/untoil",
-    pill: "Follow",
-    icon: "linkedin",
-  },
-  {
-    id: "visit",
-    label: "Visit Untoil",
-    href: "https://untoil.com",
-    pill: "Visit",
-    icon: "untoil",
-  },
-];
-
 export default function UntoilLinkedInFollowRow() {
-  const [clicked, setClicked] = useState<Record<RowId, boolean>>({
-    linkedin: false,
-    visit: false,
-  });
-
   return (
     <div className="space-y-1.5">
-      {rows.map((item) => (
-        <a
-          key={item.id}
-          href={item.href}
-          target="_blank"
-          rel="noreferrer"
-          onClick={() => setClicked((previous) => ({ ...previous, [item.id]: true }))}
-          className="checklist-row"
-        >
-          <span className="inline-flex items-center gap-2">
-            <span className="text-accent">
-              {item.icon === "linkedin" ? <LinkedInIcon /> : <UntoilMark />}
-            </span>
-            <span>{item.label}</span>
-          </span>
-          <span className="checklist-action" data-done={clicked[item.id] || undefined}>
-            {clicked[item.id] ? "✓ Done" : item.pill}
-          </span>
-        </a>
-      ))}
+      <QuestLink href="https://www.linkedin.com/company/untoil" action="Follow">
+        <span className="text-accent"><LinkedInIcon /></span>
+        company/untoil
+      </QuestLink>
+      <QuestLink href="https://untoil.com" action="Visit">
+        <UntoilMark />
+        Visit Untoil
+      </QuestLink>
     </div>
   );
 }

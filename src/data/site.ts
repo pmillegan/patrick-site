@@ -25,6 +25,16 @@ export type ProjectLink = {
   }>;
 };
 
+export const cashGameHost = {
+  name: "Cash Game Host",
+  url: "https://cashgamehost.com/",
+  iconImageUrl: "https://cashgamehost.com/favicon-96x96.png?v=2",
+  role: "Founder",
+  years: "2025-present",
+  description:
+    "A free app for hosting home poker nights with digital buy-in tracking and simple settle-up flows.",
+} satisfies ProjectLink;
+
 export const projectLinks: ProjectLink[] = [
   {
     name: "Untoil",
@@ -97,15 +107,7 @@ export const projectLinks: ProjectLink[] = [
       },
     ],
   },
-  {
-    name: "Cash Game Host",
-    url: "https://cashgamehost.com/",
-    iconImageUrl: "https://cashgamehost.com/favicon-96x96.png?v=2",
-    role: "Founder",
-    years: "2025-present",
-    description:
-      "A free app for hosting home poker nights with digital buy-in tracking and simple settle-up flows.",
-  },
+  cashGameHost,
   {
     name: "Green Chef",
     url: "https://www.greenchef.com",
