@@ -3,8 +3,6 @@
 import Image from "next/image";
 import { useState } from "react";
 
-const actionPillWidthClass = "w-[5rem] shrink-0 whitespace-nowrap px-2";
-
 type RowId = "linkedin" | "visit";
 
 function LinkedInIcon() {
@@ -57,7 +55,7 @@ export default function UntoilLinkedInFollowRow() {
   });
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       {rows.map((item) => (
         <a
           key={item.id}
@@ -65,29 +63,17 @@ export default function UntoilLinkedInFollowRow() {
           target="_blank"
           rel="noreferrer"
           onClick={() => setClicked((previous) => ({ ...previous, [item.id]: true }))}
-          className="flex w-full items-center justify-between rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm font-medium text-zinc-800 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          className="checklist-row"
         >
-          <span className="inline-flex items-center gap-1">
-            <span className="text-zinc-700 dark:text-zinc-300">
+          <span className="inline-flex items-center gap-2">
+            <span className="text-accent">
               {item.icon === "linkedin" ? <LinkedInIcon /> : <UntoilMark />}
             </span>
             <span>{item.label}</span>
           </span>
-          {clicked[item.id] ? (
-            <span
-              aria-hidden="true"
-              className={`inline-flex items-center justify-center gap-0.5 rounded-full border border-green-600 bg-green-600 py-1 text-xs font-semibold text-white ${actionPillWidthClass}`}
-            >
-              ✓ Done
-            </span>
-          ) : (
-            <span
-              aria-hidden="true"
-              className={`inline-flex items-center justify-center rounded-full border border-zinc-300 py-1 text-xs font-semibold text-zinc-600 dark:border-zinc-600 dark:text-zinc-300 ${actionPillWidthClass}`}
-            >
-              {item.pill}
-            </span>
-          )}
+          <span className="checklist-action" data-done={clicked[item.id] || undefined}>
+            {clicked[item.id] ? "✓ Done" : item.pill}
+          </span>
         </a>
       ))}
     </div>

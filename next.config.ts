@@ -48,6 +48,7 @@ const nextConfig: NextConfig = {
         hostname: "untoil.com",
         pathname: "/favicon-96x96.png",
       },
+      new URL("https://cashgamehost.com/favicon-96x96.png?v=2"),
     ],
   },
 };

@@ -100,6 +100,7 @@ export const projectLinks: ProjectLink[] = [
   {
     name: "Cash Game Host",
     url: "https://cashgamehost.com/",
+    iconImageUrl: "https://cashgamehost.com/favicon-96x96.png?v=2",
     role: "Founder",
     years: "2025-present",
     description:

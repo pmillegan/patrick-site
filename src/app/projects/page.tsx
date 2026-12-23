@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import UscProjectPhotoGrid from "@/components/projects/usc-project-photo-grid";
 import { projectLinks } from "@/data/site";
+import { socialMetadata } from "@/lib/seo";
 
 const projectsDescription =
   "Projects by Patrick Millegan: Untoil, Shopify customer accounts, Keap Athletics, Cash Game Host, USC guest lectures, and more.";
@@ -12,14 +13,7 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/projects",
   },
-  openGraph: {
-    title: "Projects",
-    description: projectsDescription,
-    url: "/projects",
-  },
-  twitter: {
-    description: projectsDescription,
-  },
+  ...socialMetadata("/projects", "Projects", projectsDescription),
 };
 
 function getProjectDomain(url: string) {

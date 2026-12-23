@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import Image from "next/image";
-import Link from "next/link";
 import PersonJsonLd from "@/components/person-json-ld";
-import ThemeModeSelect from "@/components/theme-mode-select";
-import { defaultSiteDescription } from "@/lib/seo";
+import SiteChrome from "@/components/site-chrome";
+import { defaultSiteDescription, siteUrl, socialMetadata } from "@/lib/seo";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -18,7 +16,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://patrickmillegan.com"),
+  metadataBase: new URL(siteUrl),
   title: {
     default: "Patrick Millegan",
     template: "%s | Patrick Millegan",
@@ -31,27 +29,7 @@ export const metadata: Metadata = {
     ],
     apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
-  openGraph: {
-    type: "website",
-    siteName: "Patrick Millegan",
-    locale: "en_US",
-    title: "Patrick Millegan",
-    description: defaultSiteDescription,
-    images: [
-      {
-        url: "/profile.jpg",
-        width: 560,
-        height: 560,
-        alt: "Patrick Millegan",
-      },
-    ],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "Patrick Millegan",
-    description: defaultSiteDescription,
-    images: ["/profile.jpg"],
-  },
+  ...socialMetadata(),
 };
 
 export default function RootLayout({
@@ -77,40 +55,7 @@ export default function RootLayout({
         suppressHydrationWarning
       >
         <PersonJsonLd />
-        <header className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-          <div className="mx-auto flex w-full max-w-5xl items-center justify-between px-3 py-4 sm:px-4">
-            <Link href="/" className="inline-flex items-center gap-2 text-sm font-semibold tracking-wide text-zinc-900 dark:text-zinc-100">
-              <span className="inline-flex h-7 w-7 overflow-hidden rounded-full border border-zinc-300 dark:border-zinc-700">
-                <Image src="/profile.jpg" alt="Patrick Millegan" width={56} height={56} className="h-full w-full object-cover" />
-              </span>
-              PATRICK MILLEGAN
-            </Link>
-          </div>
-        </header>
-        {children}
-        <footer className="mt-auto border-t border-zinc-200 py-4 dark:border-zinc-800">
-          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-3 sm:px-4">
-            <div className="flex items-center gap-4 text-sm text-zinc-700 dark:text-zinc-300">
-              <a
-                href="https://linkedin.com/in/pmillegan"
-                target="_blank"
-                rel="noreferrer"
-                className="hover:text-zinc-900 dark:hover:text-zinc-100"
-              >
-                LinkedIn
-              </a>
-              <a
-                href="https://x.com/pmillegan"
-                target="_blank"
-                rel="noreferrer"
-                className="hover:text-zinc-900 dark:hover:text-zinc-100"
-              >
-                Twitter
-              </a>
-            </div>
-            <ThemeModeSelect />
-          </div>
-        </footer>
+        <SiteChrome>{children}</SiteChrome>
       </body>
     </html>
   );
