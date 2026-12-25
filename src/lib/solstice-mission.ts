@@ -11,6 +11,7 @@ import {
   wrappedPresent,
 } from "./solstice-deliveries";
 import { cannon } from "./solstice-armory";
+import { finishRun, formatPoints, type RunResult } from "./solstice-score";
 import { rescueParty, tracer } from "./solstice-rescue";
 import { dreadnought } from "./solstice-boss";
 import {
@@ -242,6 +243,7 @@ export function createMission(
   mix: (room: number, score: number) => void,
   mobile: boolean,
   onMode: (mode: MissionMode) => void,
+  onResult: (result: RunResult) => void,
 ) {
   const world = northPole();
   const { scene } = world;
@@ -509,8 +511,10 @@ export function createMission(
     cleared = 0,
     spawnIn = 1.3,
     shield = 100,
-    recovery = 0;
+    protectedUntil = 0;
   let delivered = 0;
+  let guards = 0, raiders = 0, hits = 0, bossTenths = 0;
+  let result: RunResult | undefined;
   const returnFrom = vector();
   const walkStart = -5.85;
   const approachTime = 1.65;
@@ -543,7 +547,7 @@ export function createMission(
     drift = lift = dodge = roll = 0;
     elapsed = 0;
     flash = 0;
-    // A held touch stays on the same target through the boss entrance and retries.
+    // Keep a held touch on the same target through the boss entrance.
     if (!(mobile && next === "boss" && firing)) aimX = aimY = 0;
     if (next === "flight") {
       launch.reset();
@@ -578,6 +582,8 @@ export function createMission(
       score("return");
     }
     if (next === "medal") {
+      result = finishRun({ guards, raiders, hits, bossTenths });
+      onResult(result);
       team.position.set(0, 0.58, -4);
       team.rotation.set(0, 0, 0);
       hero.position.set(0.69, 0, 0);
@@ -939,7 +945,10 @@ export function createMission(
       if (--n.hp === 0) {
         detonate(point, 4.1);
         shield = Math.min(100, shield + 18);
-        if (!n.side) clearShots();
+        if (!n.side) {
+          bossTenths = Math.round(elapsed * 10);
+          clearShots();
+        }
       }
       return;
     }
@@ -992,23 +1001,34 @@ export function createMission(
     const print = photo.getContext("2d")!;
     const source = renderer.domElement;
     const edge = Math.min(source.width, source.height);
+    const cropHeight = edge * (530 / 602);
     print.fillStyle = "#fff5dc";
     print.fillRect(0, 0, 640, 640);
     print.drawImage(
       source,
       (source.width - edge) / 2,
-      (source.height - edge) / 2,
+      (source.height - cropHeight) / 2,
       edge,
-      edge,
+      cropHeight,
       19,
       19,
       602,
-      562,
+      530,
     );
     print.fillStyle = "#653227";
-    print.font = "italic 39px Georgia";
+    print.font = "italic 31px Georgia";
     print.textAlign = "center";
-    print.fillText("Rudolph & Santa", 320, 621);
+    print.fillText("Rudolph & Santa", 320, 580);
+    if (result) {
+      print.fillStyle = "#12382e";
+      print.fillRect(0, 589, 640, 51);
+      print.fillStyle = "#ffdf93";
+      print.font = "bold 39px Georgia";
+      print.fillText(
+        "Score " + formatPoints(result.points) + "  ★  Best " + formatPoints(result.best),
+        320, 626, 598,
+      );
+    }
     photographed = true;
   }
 
@@ -1085,7 +1105,7 @@ export function createMission(
             shot.to.y - team.position.y - 1.58,
           ) > 1.84
         : crouch > 0.55 || Math.abs(shot.to.x - x) > 0.9;
-      if (missed || hurt > 0.56) {
+      if (missed || hurt > 0.56 || time < protectedUntil) {
         if (!flying && crouch > 0.55) {
           const side = flank[wave];
           const block = point.set(
@@ -1099,33 +1119,19 @@ export function createMission(
         continue;
       }
       takeDamage(shot.heavy ? 24 : 14);
-      if (recovery) return;
     }
   }
   function takeDamage(amount: number) {
-    if (hurt > 0.56 || recovery) return;
+    if (hurt > 0.56 || time < protectedUntil) return;
     hurt = 1;
+    hits++;
     shield = Math.max(0, shield - amount);
     sound.impact(0.38, 0.5, 1738);
     sound.play(106, 32, 0.43, 0.192);
     if (shield === 0) {
-      recovery = 2.6;
-      for (const foe of [...enemies]) removeFoe(foe);
-      clearShots();
-      spawned = cleared = 0;
-      // The escort resumes in place, so let the current radio call finish.
-      if (phase !== "flight") {
-        elapsed = 0;
-        sound.stopVoice();
-        helpUntil = radio = 0;
-      }
-      spawnIn = 0.35;
+      // Recharge in place while the fight continues.
       shield = 100;
-      if (phase === "boss") transition("boss");
-      if (phase === "yard") {
-        x = yaw = pitch = 0;
-        z = 8 - wave * sectorDepth;
-      }
+      protectedUntil = time + 2.6;
     }
   }
 
@@ -1278,6 +1284,10 @@ export function createMission(
       point.copy(victim.model.position);
       hit = 0.13;
       damage(victim, 1, cyan);
+      if (victim.health <= 0) {
+        if (flying) raiders++;
+        else guards++;
+      }
     }
     toTarget.subVectors(point, origin);
     laser.position.lerpVectors(origin, point, 0.5);
@@ -2213,7 +2223,7 @@ export function createMission(
             ? "Please take this medal,"
             : "and I hope you have a MERRRRY Christmas!”";
     }
-    if (phase === "boss" && elapsed < 5 && !recovery)
+    if (phase === "boss" && elapsed < 5)
       panel(
         "SANTA    /    " + dialogue.boss[2],
         height > 500 ? 126 : height - 55,
@@ -2234,44 +2244,30 @@ export function createMission(
     label(title, middle, 33, "#ffdb84", compact ? 12 : 15);
     label(objective, middle, 65, "#fffcf5", compact ? 18 : 23);
     ctx.globalAlpha = 1;
+    if (phase === "medal" && result && elapsed > 4 && elapsed < 14) {
+      ctx.globalAlpha = ease((elapsed - 4) / 0.5) * ease((14 - elapsed) / 0.6);
+      panel(
+        "SCORE  " + formatPoints(result.points) + "     ★     HIGH SCORE  " + formatPoints(result.best),
+        height - 52,
+      );
+      ctx.globalAlpha = 1;
+    }
     if (!compact && phase !== "entering")
       label("P   Pause     M   Music", width - 22, 32, "#b6cadc", 12, "right");
     if (phase === "medal" && elapsed > 10 && elapsed < 10.4) {
       ctx.fillStyle = "rgba(255,255,255," + (1 - (elapsed - 10) / 0.4) + ")";
       ctx.fillRect(0, 0, width, height);
     }
-    if (paused || recovery > 0) {
+    if (paused) {
       ctx.fillStyle = "#051328b8";
       ctx.fillRect(0, 0, width, height);
-      label(
-        paused ? "Mission paused" : "Shield recharging",
-        middle,
-        height / 2 - 21,
-        "#fff1c8",
-        29,
-      );
-      label(
-        paused
-          ? mobile
-            ? ""
-            : "Press P or click to resume"
-          : phase === "boss"
-            ? "Retrying the final intercept"
-            : phase === "yard"
-              ? "Retrying this sector"
-              : "Rejoining the sleigh",
-        middle,
-        height / 2 + 24,
-      );
+      label("Mission paused", middle, height / 2 - 21, "#fff1c8", 29);
+      if (!mobile) label("Press P or click to resume", middle, height / 2 + 24);
     }
   }
 
   function frame(dt: number) {
-    if (paused || recovery > 0) {
-      if (!paused) {
-        recovery = Math.max(0, recovery - dt);
-        radio -= dt;
-      }
+    if (paused) {
       drawHud();
       return;
     }
@@ -2398,7 +2394,6 @@ export function createMission(
         (!breakingOut() || locksReady()) &&
         (phase !== "boss" || !boss.dying) &&
         cooldown <= 0 &&
-        recovery <= 0 &&
         (!advance || flying) &&
         (flying || crouch < 0.26)
       )
@@ -2468,7 +2463,9 @@ export function createMission(
       alarmAt = -1;
       mixing = false;
       wave = spawned = cleared = delivered = time = 0;
-      x = y = yaw = pitch = velocity = recovery = hurt = 0;
+      guards = raiders = hits = bossTenths = 0;
+      result = undefined;
+      x = y = yaw = pitch = velocity = protectedUntil = hurt = 0;
       host.rotation.y = 0;
       sled.position.set(0, 0, 0);
       team.rotation.set(0, 0, 0);

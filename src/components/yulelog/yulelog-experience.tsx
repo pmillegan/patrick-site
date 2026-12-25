@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { MissionMode } from "@/lib/solstice-mission";
 import type { YulelogWorld } from "@/lib/yulelog-world";
+import type { RunResult } from "@/lib/solstice-score";
+import { startRun, YulelogScores } from "./yulelog-scores";
 
 const FIRE_SRC = "/yulelog/hearth.mp4";
 const STORAGE_KEY = "yulelog-watch-ms";
@@ -204,6 +206,8 @@ export default function YulelogExperience() {
   const phaseRef = useRef<"room" | "entry" | "ground" | "flight" | "return">("room");
   const scoreLevel = useRef(0.46);
   const [inMission, setInMission] = useState(false);
+  const [result, setResult] = useState<RunResult | null>(null);
+  const [ticket, setTicket] = useState<string | null>(null);
   const [touch, setTouch] = useState(false);
   const [mode, setMode] = useState<PlayMode>("room");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -529,12 +533,18 @@ export default function YulelogExperience() {
             setInMission(phase !== "room");
             setUiVisible(false);
             if (phase === "entry") {
+              setResult(null);
+              setTicket(null);
+              void startRun().then(setTicket);
               setMenuOpen(false);
               return;
             }
             scoreLevel.current = phase === "ground" ? 0 : 0.46;
             if (phase === "ground" && crackleRef.current) crackleRef.current.muted = true;
             if (phase === "room") {
+              if (document.pointerLockElement === stageRef.current) document.exitPointerLock();
+              stopMouseLookFromEffect();
+              dragRef.current = null;
               setMode("room");
               pressedKeys.current.clear();
               syncMoveFromEffect();
@@ -568,6 +578,7 @@ export default function YulelogExperience() {
             setMode(next);
           },
           openingFov,
+          setResult,
         );
         applyLookFromEffect();
         syncMoveFromEffect();
@@ -606,6 +617,7 @@ export default function YulelogExperience() {
     ]);
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (stageRef.current?.querySelector("dialog[open]")) return;
       if (readingRef.current && event.code !== "KeyM") {
         if (event.code === "KeyE" || event.code === "Escape") {
           event.preventDefault();
@@ -707,7 +719,7 @@ export default function YulelogExperience() {
     }
 
     const onWheelNative = (event: WheelEvent) => {
-      if (readingRef.current) return;
+      if (readingRef.current || stage.querySelector("dialog[open]")) return;
       event.preventDefault();
       const direction = event.deltaY > 0 ? 1 : -1;
       lookRef.current.fov = clamp(lookRef.current.fov + direction * 2.4, MIN_FOV, MAX_FOV);
@@ -717,7 +729,7 @@ export default function YulelogExperience() {
     };
 
     const onTouchStartNative = (event: TouchEvent) => {
-      if (phaseRef.current !== "room" || readingRef.current) return;
+      if (phaseRef.current !== "room" || readingRef.current || stage.querySelector("dialog[open]")) return;
       if (
         event.touches.length === 2 &&
         !Array.from(event.touches).some((t) => t.target instanceof Element && t.target.closest("button"))
@@ -903,7 +915,7 @@ export default function YulelogExperience() {
   return (
     <div
       ref={stageRef}
-      className={`relative h-[100dvh] w-full overflow-hidden bg-[#090503] select-none ${note === "reading" || menuOpen ? "touch-pan-y" : "touch-none"}`}
+      className={`relative h-[100dvh] w-full overflow-hidden bg-[#090503] select-none has-[dialog[open]]:touch-pan-y ${note === "reading" || menuOpen ? "touch-pan-y" : "touch-none"}`}
       aria-label={
         touch
           ? "Christmas yule log room. Drag to look around and use the stick to walk."
@@ -1049,6 +1061,11 @@ export default function YulelogExperience() {
           )}
         </>
       )}
+      {result && !inMission && (
+        <div hidden={looking || note === "reading" || menuOpen}>
+          <YulelogScores result={result} ticket={ticket} />
+        </div>
+      )}
       {note === "reading" && (
         <div className="absolute inset-0 z-50 flex touch-pan-y items-center justify-center overflow-auto bg-[#120b07]/60 p-3 backdrop-blur-[4px]">
           <section
@@ -1148,6 +1165,7 @@ export default function YulelogExperience() {
           </Link>
 
           <div
+            hidden={!!result && !looking}
             className="rounded-2xl border border-amber-100/15 bg-[#140b07]/55 px-4 py-3 text-right backdrop-blur-md"
             aria-live="polite"
           >
