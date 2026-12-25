@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
+import { Analytics } from "@vercel/analytics/next";
 import PersonJsonLd from "@/components/person-json-ld";
 import SiteChrome from "@/components/site-chrome";
 import { defaultSiteDescription, siteUrl, socialMetadata } from "@/lib/seo";
@@ -68,6 +69,7 @@ export default async function RootLayout({
       >
         <PersonJsonLd />
         {fullscreen ? children : <SiteChrome>{children}</SiteChrome>}
+        <Analytics />
       </body>
     </html>
   );
