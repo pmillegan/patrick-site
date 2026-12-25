@@ -543,7 +543,8 @@ export function createMission(
     drift = lift = dodge = roll = 0;
     elapsed = 0;
     flash = 0;
-    aimX = aimY = 0;
+    // A held touch stays on the same target through the boss entrance and retries.
+    if (!(mobile && next === "boss" && firing)) aimX = aimY = 0;
     if (next === "flight") {
       launch.reset();
       run.reset();
@@ -1112,12 +1113,14 @@ export function createMission(
       for (const foe of [...enemies]) removeFoe(foe);
       clearShots();
       spawned = cleared = 0;
-      // Shield recovery freezes the escort. Keep deliveries and radio cues in sync.
-      if (phase !== "flight") elapsed = 0;
+      // The escort resumes in place, so let the current radio call finish.
+      if (phase !== "flight") {
+        elapsed = 0;
+        sound.stopVoice();
+        helpUntil = radio = 0;
+      }
       spawnIn = 0.35;
       shield = 100;
-      sound.stopVoice();
-      helpUntil = radio = 0;
       if (phase === "boss") transition("boss");
       if (phase === "yard") {
         x = yaw = pitch = 0;
@@ -1832,11 +1835,11 @@ export function createMission(
         const hp = boss.nodes.reduce((total, n) => total + n.hp, 0);
         const max = boss.nodes.reduce((total, n) => total + n.max, 0);
         title = compact ? tally : "BLACK FROST    •    " + tally;
-        objective = !hp
-          ? "Sky clear. Santa’s making the last drop!"
-          : boss.exposed()
-            ? "Destroy the exposed core"
-            : "Shoot both glowing engines";
+        if (!hp) objective = "Sky clear. Santa’s making the last drop!";
+        else if (boss.exposed())
+          objective = mobile ? "Hold on the core to fire" : "Destroy the exposed core";
+        else
+          objective = mobile ? "Drag over both engines to fire" : "Shoot both glowing engines";
         const span = Math.min(420, width * 0.65);
         ctx.fillStyle = "#330c23";
         ctx.fillRect(middle - span / 2, 87, span, 6);
@@ -2030,13 +2033,17 @@ export function createMission(
       }
       const ax = (1 + aimX) * middle,
         ay = ((1 - aimY) * height) / 2;
+      // Keep the tips of the sight visible around the player's fingertip.
+      const touchAim = mobile && flying && firing;
+      const inner = touchAim ? 23 : 6;
+      const outer = touchAim ? 35 : 14;
       ctx.strokeStyle = hit > 0 ? "#ffd24b" : "#ccffff";
       ctx.lineWidth = 2;
       ctx.beginPath();
       for (let i = 0; i < 4; i++) {
         const a = (i * Math.PI) / 2 + (hit > 0 ? 0.785 : 0);
-        ctx.moveTo(ax + Math.cos(a) * 6, ay + Math.sin(a) * 6);
-        ctx.lineTo(ax + Math.cos(a) * 14, ay + Math.sin(a) * 14);
+        ctx.moveTo(ax + Math.cos(a) * inner, ay + Math.sin(a) * inner);
+        ctx.lineTo(ax + Math.cos(a) * outer, ay + Math.sin(a) * outer);
       }
       ctx.stroke();
       ctx.fillStyle = "#ffffff";
@@ -2261,7 +2268,10 @@ export function createMission(
 
   function frame(dt: number) {
     if (paused || recovery > 0) {
-      if (!paused) recovery = Math.max(0, recovery - dt);
+      if (!paused) {
+        recovery = Math.max(0, recovery - dt);
+        radio -= dt;
+      }
       drawHud();
       return;
     }
@@ -2499,10 +2509,13 @@ export function createMission(
       }
     },
     sight(px: number, py: number) {
-      if (paused || !airborne()) return;
+      if (paused || (phase !== "flight" && phase !== "boss")) return;
       const bounds = hud.getBoundingClientRect();
-      aimX = clamp((2 * (px - bounds.left)) / width - 1, -0.98, 0.98);
-      aimY = clamp(1 - (2 * (py - bounds.top)) / height, -0.96, 0.96);
+      if (!bounds.width || !bounds.height) return;
+      aimX = clamp((2 * (px - bounds.left)) / bounds.width - 1, -0.98, 0.98);
+      aimY = clamp(1 - (2 * (py - bounds.top)) / bounds.height, -0.96, 0.96);
+      // A drag can start during the launch cinematic, before firing is enabled.
+      firing = true;
     },
     fire(on: boolean) {
       if (on && !(mobile && paused)) sound.unlock();

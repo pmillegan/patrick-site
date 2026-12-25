@@ -563,7 +563,10 @@ export default function YulelogExperience() {
             }
           },
           mobile,
-          setMode,
+          (next) => {
+            if (next === "paused") dragRef.current = null;
+            setMode(next);
+          },
           openingFov,
         );
         applyLookFromEffect();
@@ -847,7 +850,9 @@ export default function YulelogExperience() {
       bumpUi();
       return;
     }
-    if (mode === "paused" || dragRef.current || menuOpen) return;
+    // A thumb resting just outside the stick must not lock out a new aiming
+    // finger. Button touches are handled above and keep their own capture.
+    if (mode === "paused" || menuOpen || (dragRef.current && !airFight)) return;
     if (canFire) {
       if (airFight) worldRef.current?.sight(event.clientX, event.clientY);
       worldRef.current?.fire(true);
@@ -868,20 +873,23 @@ export default function YulelogExperience() {
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     if (readingRef.current || menuOpen) return;
-    if (pointerLockedRef.current || mouseLookRef.current) {
+    if (event.pointerType === "mouse" && (pointerLockedRef.current || mouseLookRef.current)) {
       return;
     }
-    bumpUi();
+    if (!airFight) bumpUi();
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) {
+      return;
+    }
+    if (airFight) {
+      worldRef.current?.sight(event.clientX, event.clientY);
       return;
     }
     const dx = event.clientX - drag.lastX;
     const dy = event.clientY - drag.lastY;
     drag.lastX = event.clientX;
     drag.lastY = event.clientY;
-    if (airFight) worldRef.current?.sight(event.clientX, event.clientY);
-    else applyLookDelta(dx, dy, DRAG_SENSITIVITY_X, DRAG_SENSITIVITY_Y);
+    applyLookDelta(dx, dy, DRAG_SENSITIVITY_X, DRAG_SENSITIVITY_Y);
   };
 
   const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
