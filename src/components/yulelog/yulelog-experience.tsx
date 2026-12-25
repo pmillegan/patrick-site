@@ -18,8 +18,11 @@ const MIN_FOV = 42;
 const MAX_FOV = 80;
 const DEFAULT_FOV = 68;
 const PORTRAIT_FOV = 78;
-const MAX_YAW = Math.PI;
-const MAX_PITCH = 0.55;
+const MAX_PITCH = 1.32;
+const LOOK_SENSITIVITY_X = 0.0024;
+const LOOK_SENSITIVITY_Y = 0.0021;
+const DRAG_SENSITIVITY_X = 0.005;
+const DRAG_SENSITIVITY_Y = 0.004;
 
 const MUSIC_TRACKS = [
   {
@@ -87,6 +90,11 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
+function wrapYaw(yaw: number) {
+  const tau = Math.PI * 2;
+  return ((((yaw + Math.PI) % tau) + tau) % tau) - Math.PI;
+}
+
 function readLastTrackIndex() {
   try {
     const raw = localStorage.getItem(LAST_TRACK_KEY);
@@ -132,11 +140,17 @@ export default function YulelogExperience() {
   const musicRef = useRef<HTMLAudioElement>(null);
   const worldRef = useRef<YulelogWorld | null>(null);
   const lookRef = useRef({ yaw: 0, pitch: -0.04, fov: DEFAULT_FOV });
+  const pressedKeys = useRef(new Set<string>());
+  const sprinting = useRef(false);
   const dragRef = useRef<{
     pointerId: number;
     lastX: number;
     lastY: number;
   } | null>(null);
+  const pointerLockedRef = useRef(false);
+  const mouseLookRef = useRef(false);
+  const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
+  const lookAttemptRef = useRef(0);
   const pinchRef = useRef<{ distance: number; fov: number } | null>(null);
   const watchStartedAt = useRef(0);
   const watchAccumulated = useRef(0);
@@ -154,12 +168,44 @@ export default function YulelogExperience() {
   const [hintVisible, setHintVisible] = useState(true);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [looking, setLooking] = useState(false);
   const [musicTitle, setMusicTitle] = useState<string>(MUSIC_TRACKS[0].title);
 
   const applyLook = useCallback(() => {
     worldRef.current?.setLook(lookRef.current.yaw, lookRef.current.pitch);
     worldRef.current?.setFov(lookRef.current.fov);
   }, []);
+
+  const applyLookDelta = useCallback(
+    (dx: number, dy: number, sensitivityX: number, sensitivityY: number) => {
+      lookRef.current.yaw = wrapYaw(lookRef.current.yaw - dx * sensitivityX);
+      lookRef.current.pitch = clamp(
+        lookRef.current.pitch - dy * sensitivityY,
+        -MAX_PITCH,
+        MAX_PITCH,
+      );
+      applyLook();
+    },
+    [applyLook],
+  );
+
+  const syncMove = useCallback(() => {
+    const keys = pressedKeys.current;
+    const forward =
+      (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) +
+      (keys.has("KeyS") || keys.has("ArrowDown") ? -1 : 0);
+    const strafe =
+      (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) +
+      (keys.has("KeyA") || keys.has("ArrowLeft") ? -1 : 0);
+    worldRef.current?.setMove(forward, strafe, sprinting.current);
+  }, []);
+
+  const recenter = useCallback(() => {
+    lookRef.current = { yaw: 0, pitch: -0.04, fov: DEFAULT_FOV };
+    applyLook();
+    worldRef.current?.resetPose();
+    syncMove();
+  }, [applyLook, syncMove]);
 
   const bumpUi = useCallback(() => {
     setUiVisible(true);
@@ -175,6 +221,21 @@ export default function YulelogExperience() {
     applyLook();
   });
 
+  const applyLookDeltaFromEffect = useEffectEvent(
+    (dx: number, dy: number, sensitivityX: number, sensitivityY: number) => {
+      applyLookDelta(dx, dy, sensitivityX, sensitivityY);
+    },
+  );
+
+  const stopMouseLookFromEffect = useEffectEvent(() => {
+    lookAttemptRef.current += 1;
+    mouseLookRef.current = false;
+    lastMouseRef.current = null;
+    if (!pointerLockedRef.current) {
+      setLooking(false);
+    }
+  });
+
   const bumpUiFromEffect = useEffectEvent(() => {
     bumpUi();
   });
@@ -186,6 +247,18 @@ export default function YulelogExperience() {
   const playNextTrackFromEffect = useEffectEvent(() => {
     playMusic(musicTrackRef.current + 1);
     setMusicOn(true);
+  });
+
+  const syncMoveFromEffect = useEffectEvent(() => {
+    syncMove();
+  });
+
+  const jumpFromEffect = useEffectEvent(() => {
+    worldRef.current?.jump();
+  });
+
+  const recenterFromEffect = useEffectEvent(() => {
+    recenter();
   });
 
   const persistWatch = useCallback(() => {
@@ -351,6 +424,7 @@ export default function YulelogExperience() {
         }
         worldRef.current = createYulelogWorld(canvas, fireVideo);
         applyLookFromEffect();
+        syncMoveFromEffect();
         worldRef.current.resize();
         setReady(true);
       })
@@ -372,21 +446,44 @@ export default function YulelogExperience() {
   }, []);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "ArrowLeft") {
-        lookRef.current.yaw = clamp(lookRef.current.yaw + 0.08, -MAX_YAW, MAX_YAW);
-      } else if (event.key === "ArrowRight") {
-        lookRef.current.yaw = clamp(lookRef.current.yaw - 0.08, -MAX_YAW, MAX_YAW);
-      } else if (event.key === "ArrowUp") {
-        lookRef.current.pitch = clamp(lookRef.current.pitch + 0.05, -MAX_PITCH, MAX_PITCH);
-      } else if (event.key === "ArrowDown") {
-        lookRef.current.pitch = clamp(lookRef.current.pitch - 0.05, -MAX_PITCH, MAX_PITCH);
+    const walkCodes = new Set([
+      "KeyW",
+      "KeyA",
+      "KeyS",
+      "KeyD",
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "ShiftLeft",
+      "ShiftRight",
+    ]);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      sprinting.current = event.shiftKey || event.key === "Shift";
+      if (walkCodes.has(event.code) || event.key === "Shift") {
+        if (walkCodes.has(event.code)) {
+          pressedKeys.current.add(event.code);
+        }
+        syncMoveFromEffect();
+      } else if (event.code === "Space") {
+        if (!event.repeat) {
+          jumpFromEffect();
+        }
+      } else if (event.key === "q" || event.key === "Q") {
+        lookRef.current.yaw = wrapYaw(lookRef.current.yaw + 0.08);
+      } else if (event.key === "e" || event.key === "E") {
+        lookRef.current.yaw = wrapYaw(lookRef.current.yaw - 0.08);
       } else if (event.key === "+" || event.key === "=") {
         lookRef.current.fov = clamp(lookRef.current.fov - 3, MIN_FOV, MAX_FOV);
       } else if (event.key === "-" || event.key === "_") {
         lookRef.current.fov = clamp(lookRef.current.fov + 3, MIN_FOV, MAX_FOV);
+      } else if (event.key === "Escape") {
+        stopMouseLookFromEffect();
+        bumpUiFromEffect();
+        return;
       } else if (event.key === "0") {
-        lookRef.current = { yaw: 0, pitch: -0.04, fov: DEFAULT_FOV };
+        recenterFromEffect();
       } else if (event.key === "m" || event.key === "M") {
         setMusicOn((value) => !value);
       } else if (event.key === "n" || event.key === "N") {
@@ -407,8 +504,31 @@ export default function YulelogExperience() {
       setHintVisible(false);
       bumpUiFromEffect();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      sprinting.current = event.key === "Shift" ? false : event.shiftKey;
+      if (walkCodes.has(event.code)) {
+        pressedKeys.current.delete(event.code);
+      }
+      if (walkCodes.has(event.code) || event.key === "Shift") {
+        syncMoveFromEffect();
+      }
+    };
+
+    const onBlur = () => {
+      pressedKeys.current.clear();
+      sprinting.current = false;
+      syncMoveFromEffect();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
 
   useEffect(() => {
@@ -458,15 +578,66 @@ export default function YulelogExperience() {
       }
     };
 
+    const onPointerLockChange = () => {
+      const locked = document.pointerLockElement === stage;
+      pointerLockedRef.current = locked;
+      if (locked) {
+        mouseLookRef.current = false;
+        dragRef.current = null;
+        setLooking(true);
+        setHintVisible(false);
+        setUiVisible(true);
+      } else {
+        setLooking(mouseLookRef.current);
+        bumpUiFromEffect();
+      }
+    };
+
+    const onMouseMove = (event: MouseEvent) => {
+      const locked = pointerLockedRef.current;
+      if (!locked && !mouseLookRef.current) {
+        return;
+      }
+      if (
+        !locked &&
+        event.target instanceof Element &&
+        event.target.closest("a,button")
+      ) {
+        return;
+      }
+      let dx = event.movementX;
+      let dy = event.movementY;
+      if (!locked) {
+        const last = lastMouseRef.current;
+        if (dx === 0 && dy === 0 && last) {
+          dx = event.clientX - last.x;
+          dy = event.clientY - last.y;
+        }
+        lastMouseRef.current = { x: event.clientX, y: event.clientY };
+      }
+      if (dx === 0 && dy === 0) {
+        return;
+      }
+      applyLookDeltaFromEffect(dx, dy, LOOK_SENSITIVITY_X, LOOK_SENSITIVITY_Y);
+      setHintVisible(false);
+    };
+
     stage.addEventListener("wheel", onWheelNative, { passive: false });
     stage.addEventListener("touchstart", onTouchStartNative, { passive: true });
     stage.addEventListener("touchmove", onTouchMoveNative, { passive: false });
     stage.addEventListener("touchend", onTouchEndNative);
+    document.addEventListener("pointerlockchange", onPointerLockChange);
+    document.addEventListener("mousemove", onMouseMove);
     return () => {
       stage.removeEventListener("wheel", onWheelNative);
       stage.removeEventListener("touchstart", onTouchStartNative);
       stage.removeEventListener("touchmove", onTouchMoveNative);
       stage.removeEventListener("touchend", onTouchEndNative);
+      document.removeEventListener("pointerlockchange", onPointerLockChange);
+      document.removeEventListener("mousemove", onMouseMove);
+      if (document.pointerLockElement === stage) {
+        document.exitPointerLock();
+      }
     };
   }, []);
 
@@ -475,6 +646,35 @@ export default function YulelogExperience() {
       return;
     }
     if ((event.target as HTMLElement).closest("a,button")) {
+      return;
+    }
+    if (event.pointerType === "mouse") {
+      const stage = stageRef.current;
+      if (stage && document.pointerLockElement !== stage) {
+        const lookAttempt = lookAttemptRef.current + 1;
+        lookAttemptRef.current = lookAttempt;
+        const startMouseLookFallback = () => {
+          if (
+            lookAttempt !== lookAttemptRef.current ||
+            document.pointerLockElement === stage
+          ) {
+            return;
+          }
+          mouseLookRef.current = true;
+          setLooking(true);
+        };
+        try {
+          const lockRequest = stage.requestPointerLock();
+          void Promise.resolve(lockRequest).catch(startMouseLookFallback);
+          window.setTimeout(startMouseLookFallback, 80);
+        } catch {
+          startMouseLookFallback();
+        }
+      }
+      dragRef.current = null;
+      lastMouseRef.current = { x: event.clientX, y: event.clientY };
+      setHintVisible(false);
+      bumpUi();
       return;
     }
     try {
@@ -492,6 +692,9 @@ export default function YulelogExperience() {
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerLockedRef.current || mouseLookRef.current) {
+      return;
+    }
     bumpUi();
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) {
@@ -501,9 +704,7 @@ export default function YulelogExperience() {
     const dy = event.clientY - drag.lastY;
     drag.lastX = event.clientX;
     drag.lastY = event.clientY;
-    lookRef.current.yaw = clamp(lookRef.current.yaw - dx * 0.005, -MAX_YAW, MAX_YAW);
-    lookRef.current.pitch = clamp(lookRef.current.pitch - dy * 0.004, -MAX_PITCH, MAX_PITCH);
-    applyLook();
+    applyLookDelta(dx, dy, DRAG_SENSITIVITY_X, DRAG_SENSITIVITY_Y);
   };
 
   const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -516,14 +717,13 @@ export default function YulelogExperience() {
     <div
       ref={stageRef}
       className="relative h-[100dvh] w-full touch-none overflow-hidden bg-[#090503] select-none"
-      aria-label="Christmas yule log room. Drag to look around."
+      aria-label="Christmas yule log room. Click to look around with the mouse, walk with WASD or arrow keys, hold Shift to sprint, and jump with space."
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onDoubleClick={() => {
-        lookRef.current = { yaw: 0, pitch: -0.04, fov: DEFAULT_FOV };
-        applyLook();
+        recenter();
         bumpUi();
       }}
     >
@@ -565,6 +765,13 @@ export default function YulelogExperience() {
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_48%,rgba(9,5,3,0.42)_100%)]"
       />
+
+      {looking ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-50/55 shadow-[0_0_10px_rgba(255,236,196,0.55)]"
+        />
+      ) : null}
 
       {!ready && !failed ? (
         <div className="absolute inset-0 grid place-items-center bg-[#090503]/35 text-sm tracking-[0.22em] text-amber-100/80 uppercase">
@@ -615,8 +822,9 @@ export default function YulelogExperience() {
             <p className="mt-1 max-w-[18rem] text-sm leading-6 text-amber-100/75 sm:max-w-md">
               <span className="sm:hidden">Drag to look around. Pinch to lean in.</span>
               <span className="hidden sm:inline">
-                Drag to look around the room. Scroll or pinch to lean in. Press M
-                to mute, or N for the next song.
+                Click to look around with the mouse, walk with WASD or the
+                arrow keys, hold Shift to sprint, and jump with space. Esc
+                frees the mouse. Press M to mute, or N for the next song.
               </span>
             </p>
             {musicOn ? (
@@ -661,8 +869,7 @@ export default function YulelogExperience() {
             <button
               type="button"
               onClick={() => {
-                lookRef.current = { yaw: 0, pitch: -0.04, fov: DEFAULT_FOV };
-                applyLook();
+                recenter();
                 bumpUi();
               }}
               className="rounded-full border border-amber-100/15 bg-[#140b07]/55 px-4 py-2 text-sm text-amber-50 backdrop-blur-md transition-colors hover:bg-[#140b07]/80"
@@ -693,7 +900,9 @@ export default function YulelogExperience() {
         }`}
       >
         <p className="rounded-full border border-amber-100/15 bg-[#140b07]/55 px-4 py-2 text-xs tracking-[0.18em] text-amber-50/90 uppercase backdrop-blur-md">
-          Drag to look around
+          {looking
+            ? "Mouse to look · WASD to walk · Shift to sprint · space to jump · Esc frees the mouse"
+            : "Click to look around · WASD or arrows to walk · Shift to sprint · space to jump"}
         </p>
       </div>
     </div>

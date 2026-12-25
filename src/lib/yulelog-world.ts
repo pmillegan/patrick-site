@@ -9,6 +9,9 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 export type YulelogWorld = {
   setLook: (yaw: number, pitch: number) => void;
   setFov: (fov: number) => void;
+  setMove: (forward: number, strafe: number, sprint?: boolean) => void;
+  jump: () => void;
+  resetPose: () => void;
   resize: () => void;
   dispose: () => void;
 };
@@ -16,6 +19,20 @@ export type YulelogWorld = {
 const START_YAW = 0;
 const START_PITCH = -0.04;
 const START_FOV = 68;
+const EYE_HEIGHT = 1.42;
+const PORTRAIT_EYE_HEIGHT = 1.52;
+const START_X = 0.08;
+const START_Z = 3.15;
+const PORTRAIT_START_Z = 4.05;
+const WALK_SPEED = 2.35;
+const SPRINT_SPEED = 7.6;
+const JUMP_SPEED = 5.1;
+const GRAVITY = 12;
+const PLAYER_RADIUS = 0.28;
+const ROOM_MIN_X = -4.28;
+const ROOM_MAX_X = 4.28;
+const ROOM_MIN_Z = -3.35;
+const ROOM_MAX_Z = 3.98;
 
 const FIRE_VERTEX = `
 varying vec2 vUv;
@@ -54,6 +71,48 @@ void main() {
   gl_FragColor = vec4(color, flame);
 }
 `;
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+const WALK_OBSTACLES = [
+  { x: -2.42, z: -1.42, radius: 1.7 },
+  { x: 2.35, z: 0.85, radius: 0.72 },
+  { x: 3.35, z: 1.55, radius: 0.32 },
+  { x: 0.1, z: 3.72, radius: 0.95 },
+  { x: -3.85, z: 1.55, radius: 0.28 },
+  { x: 3.85, z: 3.35, radius: 0.28 },
+  { x: -3.7, z: -2.55, radius: 0.42 },
+] as const;
+
+function resolveWalkPosition(x: number, z: number) {
+  let nextX = clamp(x, ROOM_MIN_X, ROOM_MAX_X);
+  let nextZ = clamp(z, ROOM_MIN_Z, ROOM_MAX_Z);
+
+  if (nextX > -1.85 && nextX < 1.85 && nextZ < -1.45) {
+    nextZ = -1.45;
+  }
+
+  for (const obstacle of WALK_OBSTACLES) {
+    const dx = nextX - obstacle.x;
+    const dz = nextZ - obstacle.z;
+    const minDistance = obstacle.radius + PLAYER_RADIUS;
+    const distance = Math.hypot(dx, dz);
+    if (distance > 0 && distance < minDistance) {
+      const push = minDistance / distance;
+      nextX = obstacle.x + dx * push;
+      nextZ = obstacle.z + dz * push;
+    } else if (distance === 0) {
+      nextX = obstacle.x + minDistance;
+    }
+  }
+
+  return {
+    x: clamp(nextX, ROOM_MIN_X, ROOM_MAX_X),
+    z: clamp(nextZ, ROOM_MIN_Z, ROOM_MAX_Z),
+  };
+}
 
 function canvasTexture(
   draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void,
@@ -185,57 +244,288 @@ function wallTexture() {
   }, 512, 512);
 }
 
-function nightTexture() {
-  return canvasTexture((ctx, width, height) => {
+function skyTexture() {
+  const texture = canvasTexture((ctx, width, height) => {
     const sky = ctx.createLinearGradient(0, 0, 0, height);
-    sky.addColorStop(0, "#061226");
-    sky.addColorStop(0.55, "#16345c");
-    sky.addColorStop(1, "#d7e4f2");
+    sky.addColorStop(0, "#020814");
+    sky.addColorStop(0.42, "#0a1c3a");
+    sky.addColorStop(0.74, "#1b3f6d");
+    sky.addColorStop(1, "#8eafd0");
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, width, height);
 
-    const glow = ctx.createRadialGradient(
-      width * 0.74,
-      height * 0.22,
-      8,
-      width * 0.74,
-      height * 0.22,
-      70,
-    );
-    glow.addColorStop(0, "rgba(255, 248, 220, 0.95)");
-    glow.addColorStop(1, "rgba(255, 248, 220, 0)");
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.fillStyle = "#f4f1d8";
-    ctx.beginPath();
-    ctx.arc(width * 0.74, height * 0.22, 26, 0, Math.PI * 2);
-    ctx.fill();
-
-    for (let i = 0; i < 90; i += 1) {
-      ctx.fillStyle = `rgba(255,255,255,${0.35 + Math.random() * 0.6})`;
-      ctx.fillRect(Math.random() * width, Math.random() * height * 0.55, 2, 2);
-    }
-
-    ctx.fillStyle = "#e8eef6";
-    ctx.beginPath();
-    ctx.moveTo(0, height * 0.72);
-    ctx.quadraticCurveTo(width * 0.3, height * 0.62, width * 0.55, height * 0.74);
-    ctx.quadraticCurveTo(width * 0.8, height * 0.84, width, height * 0.7);
-    ctx.lineTo(width, height);
-    ctx.lineTo(0, height);
-    ctx.fill();
-
-    ctx.fillStyle = "#163226";
-    for (let i = 0; i < 8; i += 1) {
-      const x = 28 + i * 64;
-      ctx.beginPath();
-      ctx.moveTo(x, height * 0.8);
-      ctx.lineTo(x + 16, height * 0.56);
-      ctx.lineTo(x + 34, height * 0.8);
-      ctx.fill();
+    for (let i = 0; i < 220; i += 1) {
+      const size = Math.random() > 0.9 ? 2.2 : 1.2;
+      ctx.fillStyle = `rgba(255,255,255,${0.28 + Math.random() * 0.7})`;
+      ctx.fillRect(
+        Math.random() * width,
+        Math.random() * height * 0.7,
+        size,
+        size,
+      );
     }
   }, 1024, 1024);
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  return texture;
+}
+
+function snowflakeTexture() {
+  const texture = canvasTexture((ctx, width, height) => {
+    ctx.clearRect(0, 0, width, height);
+    const flake = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      1,
+      width / 2,
+      height / 2,
+      width / 2,
+    );
+    flake.addColorStop(0, "rgba(255,255,255,1)");
+    flake.addColorStop(0.42, "rgba(232,241,252,0.9)");
+    flake.addColorStop(1, "rgba(232,241,252,0)");
+    ctx.fillStyle = flake;
+    ctx.fillRect(0, 0, width, height);
+  }, 64, 64);
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  return texture;
+}
+
+function addPineTree(
+  parent: THREE.Object3D,
+  position: [number, number, number],
+  scale = 1,
+) {
+  const tree = new THREE.Group();
+  tree.position.set(...position);
+  tree.scale.setScalar(scale);
+
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.13, 0.72, 7),
+    new THREE.MeshStandardMaterial({ color: "#4a2d1c", roughness: 0.92 }),
+  );
+  trunk.position.y = 0.36;
+  trunk.castShadow = true;
+  tree.add(trunk);
+
+  const needleMat = new THREE.MeshStandardMaterial({
+    color: "#1d4a32",
+    roughness: 0.84,
+  });
+  const snowCapMat = new THREE.MeshStandardMaterial({
+    color: "#e7eef7",
+    roughness: 0.72,
+  });
+  const layers = [
+    { y: 0.88, radius: 0.74, height: 0.88 },
+    { y: 1.4, radius: 0.56, height: 0.76 },
+    { y: 1.86, radius: 0.38, height: 0.64 },
+  ];
+  for (const layer of layers) {
+    const needles = new THREE.Mesh(
+      new THREE.ConeGeometry(layer.radius, layer.height, 8),
+      needleMat,
+    );
+    needles.position.y = layer.y;
+    needles.castShadow = true;
+    tree.add(needles);
+    const snowCap = new THREE.Mesh(
+      new THREE.ConeGeometry(layer.radius * 0.7, layer.height * 0.26, 8),
+      snowCapMat,
+    );
+    snowCap.position.y = layer.y + layer.height * 0.3;
+    tree.add(snowCap);
+  }
+
+  parent.add(tree);
+}
+
+function addCottage(
+  parent: THREE.Object3D,
+  position: [number, number, number],
+  rotationY = 0,
+  scale = 1,
+) {
+  const house = new THREE.Group();
+  house.position.set(...position);
+  house.rotation.y = rotationY;
+  house.scale.setScalar(scale);
+
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: "#8a5b42",
+    roughness: 0.82,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: "#dce6f1",
+    roughness: 0.68,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: "#ffd7a0",
+    emissive: "#ffb45c",
+    emissiveIntensity: 2.1,
+    roughness: 0.35,
+  });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.08, 1.28), wallMat);
+  body.position.y = 0.54;
+  body.castShadow = true;
+  house.add(body);
+
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(1.32, 0.78, 4), roofMat);
+  roof.position.y = 1.34;
+  roof.rotation.y = Math.PI / 4;
+  roof.castShadow = true;
+  house.add(roof);
+
+  const chimney = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 0.42, 0.18),
+    wallMat,
+  );
+  chimney.position.set(0.42, 1.42, -0.18);
+  house.add(chimney);
+
+  for (const x of [-0.4, 0.4]) {
+    const windowLight = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.3, 0.34),
+      glowMat,
+    );
+    windowLight.position.set(x, 0.58, 0.65);
+    house.add(windowLight);
+  }
+
+  parent.add(house);
+}
+
+function addOutdoorWorld(scene: THREE.Scene, sky: THREE.Texture) {
+  const outdoors = new THREE.Group();
+
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(36, 36, 20),
+    new THREE.MeshBasicMaterial({
+      map: sky,
+      side: THREE.BackSide,
+      fog: false,
+    }),
+  );
+  skyDome.position.set(10, 3.2, -0.4);
+  outdoors.add(skyDome);
+
+  const skyWall = new THREE.Mesh(
+    new THREE.PlaneGeometry(28, 16),
+    new THREE.MeshBasicMaterial({ map: sky, fog: false }),
+  );
+  skyWall.rotation.y = -Math.PI / 2;
+  skyWall.position.set(33.5, 6.4, -0.4);
+  outdoors.add(skyWall);
+
+  const moon = new THREE.Mesh(
+    new THREE.CircleGeometry(1.35, 32),
+    new THREE.MeshBasicMaterial({ color: "#f6f1d8", fog: false }),
+  );
+  moon.position.set(26.5, 7.8, -2.6);
+  moon.lookAt(4.4, 1.8, -0.55);
+  outdoors.add(moon);
+
+  const moonGlow = new THREE.Mesh(
+    new THREE.CircleGeometry(2.3, 32),
+    new THREE.MeshBasicMaterial({
+      color: "#fff4cc",
+      transparent: true,
+      opacity: 0.16,
+      fog: false,
+      depthWrite: false,
+    }),
+  );
+  moonGlow.position.copy(moon.position);
+  moonGlow.position.x -= 0.05;
+  moonGlow.lookAt(4.4, 1.8, -0.55);
+  outdoors.add(moonGlow);
+
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(52, 44),
+    new THREE.MeshStandardMaterial({
+      color: "#e7eef7",
+      roughness: 0.96,
+    }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(20, -0.03, -0.3);
+  ground.receiveShadow = true;
+  outdoors.add(ground);
+
+  const path = new THREE.Mesh(
+    new THREE.PlaneGeometry(16, 1.15),
+    new THREE.MeshStandardMaterial({
+      color: "#c5d2e2",
+      roughness: 0.9,
+    }),
+  );
+  path.rotation.x = -Math.PI / 2;
+  path.position.set(13.2, -0.015, -0.55);
+  path.receiveShadow = true;
+  outdoors.add(path);
+
+  const hillMat = new THREE.MeshStandardMaterial({
+    color: "#c3d2e4",
+    roughness: 0.94,
+  });
+  const hills: Array<[number, number, number, number, number]> = [
+    [29, -0.85, -9.2, 7.2, 2.4],
+    [30.5, -0.9, 8.4, 7.6, 2.6],
+    [34.5, -1.2, -4.8, 8.4, 2.9],
+    [35, -1.15, 4.6, 8.8, 3.0],
+  ];
+  for (const [x, y, z, radius, height] of hills) {
+    const hill = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 18, 12),
+      hillMat,
+    );
+    hill.scale.y = height / radius;
+    hill.position.set(x, y, z);
+    hill.receiveShadow = true;
+    outdoors.add(hill);
+  }
+
+  const fenceMat = new THREE.MeshStandardMaterial({
+    color: "#6d4a30",
+    roughness: 0.78,
+  });
+  for (let i = 0; i < 11; i += 1) {
+    const post = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.72, 0.08),
+      fenceMat,
+    );
+    post.position.set(7.1, 0.36, -2.7 + i * 0.48);
+    post.castShadow = true;
+    outdoors.add(post);
+  }
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 5.0), fenceMat);
+  rail.position.set(7.1, 0.52, -0.3);
+  outdoors.add(rail);
+
+  addPineTree(outdoors, [13.4, 0, -2.35], 1.18);
+  addPineTree(outdoors, [13.8, 0, 1.55], 1.08);
+  addPineTree(outdoors, [12.6, 0, -3.55], 1.32);
+  addPineTree(outdoors, [13.1, 0, 2.85], 1.2);
+  addPineTree(outdoors, [15.4, 0, -4.15], 1.42);
+  addPineTree(outdoors, [16.2, 0, 3.55], 1.18);
+  addPineTree(outdoors, [18.8, 0, -3.35], 1.05);
+  addPineTree(outdoors, [19.5, 0, 2.95], 0.94);
+  addPineTree(outdoors, [22.2, 0, -4.6], 1.28);
+  addPineTree(outdoors, [22.8, 0, 4.5], 1.12);
+  addPineTree(outdoors, [25.4, 0, -2.4], 0.84);
+  addPineTree(outdoors, [26.1, 0, 1.85], 0.76);
+
+  addCottage(outdoors, [12.4, 0, -0.72], -Math.PI / 2 + 0.12, 1.55);
+  addCottage(outdoors, [16.8, 0, 1.05], -Math.PI / 2 - 0.18, 1.22);
+  addCottage(outdoors, [21.6, 0, -1.35], -Math.PI / 2 + 0.08, 1.05);
+
+  const cottageGlow = new THREE.PointLight("#ffc27a", 2.4, 10);
+  cottageGlow.position.set(11.4, 0.9, -0.72);
+  outdoors.add(cottageGlow);
+
+  scene.add(outdoors);
 }
 
 function addBox(
@@ -895,10 +1185,10 @@ export function createYulelogWorld(
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#0c0908");
-  scene.fog = new THREE.Fog("#1a120e", 11, 22);
+  scene.fog = new THREE.Fog("#8eabc8", 22, 40);
 
-  const camera = new THREE.PerspectiveCamera(START_FOV, 1, 0.08, 40);
-  camera.position.set(0.08, 1.42, 3.15);
+  const camera = new THREE.PerspectiveCamera(START_FOV, 1, 0.08, 70);
+  camera.position.set(START_X, EYE_HEIGHT, START_Z);
   camera.rotation.order = "YXZ";
 
   const wood = woodTexture();
@@ -910,9 +1200,8 @@ export function createYulelogWorld(
   const rugMap = rugTexture();
   rugMap.wrapS = THREE.ClampToEdgeWrapping;
   rugMap.wrapT = THREE.ClampToEdgeWrapping;
-  const night = nightTexture();
-  night.wrapS = THREE.ClampToEdgeWrapping;
-  night.wrapT = THREE.ClampToEdgeWrapping;
+  const night = skyTexture();
+  const snowMap = snowflakeTexture();
   const pictures = [
     pictureTexture("cabin"),
     pictureTexture("village"),
@@ -1137,7 +1426,7 @@ export function createYulelogWorld(
 
   addWreath(room, [-4.52, 2.05, 0.2], Math.PI / 2, 0.28);
   addWreath(room, [0.15, 1.78, 4.22], Math.PI, 0.36);
-  addWreath(room, [4.48, 1.82, -0.55], -Math.PI / 2, 0.26);
+  addWreath(room, [4.48, 2.28, -0.55], -Math.PI / 2, 0.2);
 
   addFramedPicture(room, pictures[0], [-2.55, 2.02, -3.92], 0, [0.62, 0.76]);
   addFramedPicture(room, pictures[1], [2.55, 2.02, -3.92], 0, [0.62, 0.76]);
@@ -1220,10 +1509,10 @@ export function createYulelogWorld(
     new THREE.MeshPhysicalMaterial({
       color: "#d7e6f5",
       transparent: true,
-      opacity: 0.14,
-      roughness: 0.06,
+      opacity: 0.07,
+      roughness: 0.04,
       metalness: 0.02,
-      transmission: 0.7,
+      transmission: 0.86,
       thickness: 0.02,
     }),
   );
@@ -1234,25 +1523,22 @@ export function createYulelogWorld(
   addBox(room, [0.05, 1.38, 0.05], [4.48, 1.82, -0.55], woodTrim);
   addBox(room, [0.05, 0.05, 1.52], [4.48, 1.82, -0.55], woodTrim);
 
-  const nightPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.4, 2.2),
-    new THREE.MeshBasicMaterial({ map: night, color: "#c5d4e8" }),
-  );
-  nightPlane.rotation.y = -Math.PI / 2;
-  nightPlane.position.set(5.35, 1.9, -0.55);
-  scene.add(nightPlane);
+  addOutdoorWorld(scene, night);
 
-  const moonLight = new THREE.DirectionalLight("#c9dbff", 0.5);
-  moonLight.position.set(6.5, 3.4, -0.2);
+  const moonLight = new THREE.DirectionalLight("#c9dbff", 0.85);
+  moonLight.position.set(12, 8, -1.4);
   scene.add(moonLight);
+  const yardLight = new THREE.PointLight("#e4f0ff", 5.4, 28);
+  yardLight.position.set(11.2, 4.6, -0.45);
+  scene.add(yardLight);
 
-  const snowCount = 280;
+  const snowCount = 420;
   const snowPositions = new Float32Array(snowCount * 3);
   const snowDrift = new Float32Array(snowCount);
   for (let i = 0; i < snowCount; i += 1) {
-    snowPositions[i * 3] = 4.75 + Math.random() * 0.5;
-    snowPositions[i * 3 + 1] = Math.random() * 3.3;
-    snowPositions[i * 3 + 2] = -1.45 + Math.random() * 1.8;
+    snowPositions[i * 3] = 5.15 + Math.random() * 9.5;
+    snowPositions[i * 3 + 1] = Math.random() * 4.6;
+    snowPositions[i * 3 + 2] = -4.2 + Math.random() * 8.2;
     snowDrift[i] = 0.2 + Math.random() * 0.6;
   }
   const snowGeometry = new THREE.BufferGeometry();
@@ -1260,10 +1546,11 @@ export function createYulelogWorld(
   const snow = new THREE.Points(
     snowGeometry,
     new THREE.PointsMaterial({
+      map: snowMap,
       color: "#f4f7fb",
-      size: 0.038,
+      size: 0.07,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.9,
       depthWrite: false,
     }),
   );
@@ -1326,19 +1613,48 @@ export function createYulelogWorld(
   let pitch = START_PITCH;
   let frame = 0;
   let disposed = false;
+  let portrait = false;
+  let walked = false;
+  let moveForward = 0;
+  let moveStrafe = 0;
+  let sprinting = false;
+  let posX = START_X;
+  let posZ = START_Z;
+  let heightOffset = 0;
+  let verticalVelocity = 0;
+  let grounded = true;
 
   const applyCamera = () => {
     camera.rotation.y = yaw;
     camera.rotation.x = pitch;
+    camera.position.set(
+      posX,
+      (portrait ? PORTRAIT_EYE_HEIGHT : EYE_HEIGHT) + heightOffset,
+      posZ,
+    );
   };
   applyCamera();
+
+  const placeAtStart = () => {
+    posX = START_X;
+    posZ = portrait ? PORTRAIT_START_Z : START_Z;
+    heightOffset = 0;
+    verticalVelocity = 0;
+    grounded = true;
+    walked = false;
+    applyCamera();
+  };
 
   const resize = () => {
     const width = canvas.clientWidth || window.innerWidth;
     const height = canvas.clientHeight || window.innerHeight;
     const aspect = width / Math.max(height, 1);
-    const portrait = aspect < 0.85;
-    camera.position.set(0.08, portrait ? 1.52 : 1.42, portrait ? 4.05 : 3.15);
+    portrait = aspect < 0.85;
+    if (!walked) {
+      posX = START_X;
+      posZ = portrait ? PORTRAIT_START_Z : START_Z;
+    }
+    applyCamera();
     renderer.setSize(width, height, false);
     composer.setSize(width, height);
     bloom.setSize(width, height);
@@ -1356,6 +1672,31 @@ export function createYulelogWorld(
     }
     timer.update(timestamp);
     const t = timer.getElapsed();
+    const dt = Math.min(timer.getDelta(), 0.05);
+    if (moveForward !== 0 || moveStrafe !== 0) {
+      const length = Math.hypot(moveForward, moveStrafe) || 1;
+      const forward = moveForward / length;
+      const strafe = moveStrafe / length;
+      const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+      const next = resolveWalkPosition(
+        posX + (-Math.sin(yaw) * forward + Math.cos(yaw) * strafe) * speed * dt,
+        posZ + (-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) * speed * dt,
+      );
+      posX = next.x;
+      posZ = next.z;
+      walked = true;
+      applyCamera();
+    }
+    if (!grounded || verticalVelocity !== 0) {
+      verticalVelocity -= GRAVITY * dt;
+      heightOffset += verticalVelocity * dt;
+      if (heightOffset <= 0) {
+        heightOffset = 0;
+        verticalVelocity = 0;
+        grounded = true;
+      }
+      applyCamera();
+    }
     const flicker =
       0.72 +
       Math.sin(t * 11.3) * 0.12 +
@@ -1407,9 +1748,10 @@ export function createYulelogWorld(
     for (let i = 0; i < snowCount; i += 1) {
       let y = snowAttr.getY(i) - 0.01 - (i % 5) * 0.001;
       let x = snowAttr.getX(i) + Math.sin(t * snowDrift[i] + i) * 0.0018;
-      if (y < 0.05) {
-        y = 3.25;
-        x = 4.75 + Math.random() * 0.5;
+      if (y < 0.02) {
+        y = 3.8 + Math.random() * 0.8;
+        x = 5.15 + Math.random() * 9.5;
+        snowAttr.setZ(i, -4.2 + Math.random() * 8.2);
       }
       snowAttr.setY(i, y);
       snowAttr.setX(i, x);
@@ -1431,6 +1773,26 @@ export function createYulelogWorld(
       camera.fov = fov;
       camera.updateProjectionMatrix();
     },
+    setMove(forward, strafe, sprint = false) {
+      moveForward = forward;
+      moveStrafe = strafe;
+      sprinting = sprint;
+    },
+    jump() {
+      if (!grounded) {
+        return;
+      }
+      grounded = false;
+      verticalVelocity = JUMP_SPEED;
+    },
+    resetPose() {
+      yaw = START_YAW;
+      pitch = START_PITCH;
+      moveForward = 0;
+      moveStrafe = 0;
+      sprinting = false;
+      placeAtStart();
+    },
     resize,
     dispose() {
       disposed = true;
@@ -1442,6 +1804,7 @@ export function createYulelogWorld(
       brick.dispose();
       wall.dispose();
       night.dispose();
+      snowMap.dispose();
       rugMap.dispose();
       treeBark.dispose();
       needlesMap.dispose();
