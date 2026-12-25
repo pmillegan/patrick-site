@@ -76,10 +76,11 @@ export function combatEffects(scene: T.Scene) {
       flash.intensity = 250 * size;
       shake = Math.min(0.082, 0.028 * size);
     },
-    update(dt: number, camera: T.Camera) {
+    update(dt: number, camera: T.Camera, scroll = 0) {
       shake *= Math.exp(-9 * dt);
       camera.position.x += shake * (Math.random() * 2 - 1);
       camera.position.y += shake * (Math.random() * 2 - 1);
+      flash.position.z += scroll;
       flash.intensity *= Math.exp(-11 * dt);
       for (const blast of pool) {
         const { cloud, lobes, shock, scale } = blast;
@@ -89,6 +90,7 @@ export function combatEffects(scene: T.Scene) {
           cloud.visible = false;
           continue;
         }
+        cloud.position.z += scroll;
         shock.lookAt(camera.position);
         shock.scale.setScalar(scale * (0.27 + 8 * t));
         shock.material.opacity = Math.max(0, 0.82 - 1.9 * t);

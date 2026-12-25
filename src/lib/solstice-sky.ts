@@ -147,10 +147,11 @@ export function northPole() {
     square.add(light);
   }
 
-  // Each row wraps behind the camera, so the flight can continue while a stop is defended.
+  // The inner streets always have houses within reach of the sleigh.
   const village = new T.Group();
   scene.add(village);
   const rows: T.Group[] = [];
+  const chimneys: T.Object3D[] = [];
   for (let i = 0; i < 12; i++) {
     const row = new T.Group();
     row.position.z = 12 - i * 10;
@@ -159,13 +160,17 @@ export function northPole() {
     for (let j = -5; j <= 5; j++) {
       if (j === 0) continue;
       const x = j * 9 + Math.random() * 3;
-      const obj =
-        Math.random() < 0.47
-          ? homes[(i + Math.abs(j)) % 3].clone()
-          : tree.clone();
+      const isHouse = Math.abs(j) <= 2 || Math.random() < 0.47;
+      const obj = isHouse ? homes[(i + Math.abs(j)) % 3].clone() : tree.clone();
       obj.position.set(x, 0, Math.random() * 4);
       obj.rotation.y = Math.random() - 0.5;
       obj.scale.setScalar(0.78 + Math.random() * 0.71);
+      if (isHouse) {
+        const tip = new T.Object3D();
+        tip.position.set(1.53, 5.1, -0.76);
+        obj.add(tip);
+        chimneys.push(tip);
+      }
       row.add(obj);
     }
   }
@@ -187,6 +192,7 @@ export function northPole() {
     scene,
     square,
     village,
+    chimneys,
     darken(attack: boolean, indoors: boolean) {
       sky.visible = flurry.visible = peaks.visible = floor.visible = !indoors;
       fill.intensity = indoors ? 0.28 : attack ? 0.86 : 1.98;
@@ -199,7 +205,14 @@ export function northPole() {
       if (scene.fog instanceof T.FogExp2)
         scene.fog.density = indoors ? 0.032 : 0.0128;
     },
-    update(dt: number, time: number, camera: T.Camera, speed: number) {
+    update(
+      dt: number,
+      time: number,
+      camera: T.Camera,
+      speed: number,
+      runwayEnd = Infinity,
+      snowSpeed = speed,
+    ) {
       clock.value = time;
       siege.value = T.MathUtils.damp(siege.value, speed > 5 ? 1 : 0, 2, dt);
       floor.material.color.setHex(village.visible ? 0x344e89 : 0x7398c4);
@@ -208,10 +221,11 @@ export function northPole() {
       for (const row of rows) {
         row.position.z += dt * speed;
         if (row.position.z > 21) row.position.z -= 120;
+        row.visible = row.position.z < runwayEnd - 8;
       }
       for (let i = 0; i < flakes.length; i += 3) {
         flakes[i + 1] -= dt * (1 + (i % 7) * 0.143);
-        flakes[i + 2] += dt * speed;
+        flakes[i + 2] += dt * snowSpeed;
         if (flakes[i + 1] < 0) flakes[i + 1] += 36;
         if (flakes[i + 2] > 24) flakes[i + 2] -= 76;
       }

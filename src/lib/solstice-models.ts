@@ -435,12 +435,18 @@ export function pilot() {
   return body;
 }
 
-export function stride(model: T.Object3D, t: number, flying: boolean) {
+export function stride(
+  model: T.Object3D,
+  t: number,
+  flying: boolean,
+  runway = 0,
+) {
+  const gallop = 0.69 * Math.sin(t);
   model.getObjectByName("hind")!.rotation.x = flying
-    ? 0.98 + 0.32 * Math.sin(t)
+    ? T.MathUtils.lerp(0.98 + 0.32 * Math.sin(t), gallop, runway)
     : 0;
   model.getObjectByName("front")!.rotation.x = flying
-    ? -0.73 + 0.55 * Math.cos(t)
+    ? T.MathUtils.lerp(-0.73 + 0.55 * Math.cos(t), -gallop, runway)
     : 0;
 }
 

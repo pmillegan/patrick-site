@@ -1,3 +1,15 @@
+import {
+  launchBay,
+  launchDuration,
+  runwayDistance,
+  cruiseSpeed,
+} from "./solstice-launch";
+import {
+  deliveryRun,
+  flightSeconds,
+  stops,
+  wrappedPresent,
+} from "./solstice-deliveries";
 import { cannon } from "./solstice-armory";
 import { rescueParty, tracer } from "./solstice-rescue";
 import { dreadnought } from "./solstice-boss";
@@ -51,10 +63,10 @@ type Enemy = {
 };
 type Controls = { forward: number; strafe: number; sprint: boolean };
 const { clamp, damp } = T.MathUtils;
-const stops = 12;
+
 const waves = [8, 10, 12, 14, 16];
 const flightHeight = 13;
-const secondsPerDelivery = 16;
+
 const distressAt = powerCut + 0.46;
 const revealAt = 5.45;
 const pickupAt = 7.28;
@@ -88,18 +100,30 @@ const dialogue = {
   ],
 } as const;
 type Cue = keyof typeof dialogue;
-const ambushStops = { Dasher: 2, Comet: 5, Cupid: 8, Vixen: 10 };
+const hitTimes = { Dasher: 3.5, Comet: 7.4, Cupid: 11.35, Vixen: 15.45 };
 
 const vector = () => new T.Vector3();
 const cyan = 0x75faff;
 
-function audioEffects() {
+function audioEffects(mobile: boolean) {
   let context: AudioContext | undefined;
   let buffer: AudioBuffer | undefined;
   let recordings: Promise<AudioBuffer | null> | undefined;
   let effects: GainNode;
   let speech: AudioBufferSourceNode | undefined;
   let request = 0;
+  // Limit overlapping synthesizers on phones, prioritizing dialogue over rapid-fire effects.
+  const voices: number[] = [];
+  function canPlay(audio: AudioContext, length: number, volume: number) {
+    if (!mobile) return true;
+    const now = audio.currentTime;
+    for (let i = voices.length - 1; i >= 0; i--)
+      if (voices[i] <= now) voices.splice(i, 1);
+    if ((speech && volume < 0.09) || voices.length >= (speech ? 4 : 12))
+      return false;
+    voices.push(now + length);
+    return true;
+  }
   function stopVoice() {
     request++;
     speech?.stop();
@@ -110,7 +134,9 @@ function audioEffects() {
     unlock() {
       if (!window.AudioContext) return;
       if (!context) {
-        const audio = new AudioContext();
+        const audio = new AudioContext({
+          latencyHint: mobile ? "playback" : "interactive",
+        });
         context = audio;
         effects = audio.createGain();
         effects.connect(audio.destination);
@@ -119,7 +145,7 @@ function audioEffects() {
           .then((data) => audio.decodeAudioData(data))
           .catch(() => null); // Keep captions and play working offline.
       }
-      if (context.state === "suspended") void context.resume();
+      if (context.state !== "running") void context.resume();
     },
     stopVoice,
     async speak(cue: Cue) {
@@ -145,7 +171,7 @@ function audioEffects() {
           effects.gain.setTargetAtTime(1, audio.currentTime, 0.12);
         }
       };
-      source.start(now, from, to - from);
+      source.start(now + (mobile ? 0.045 : 0), from, to - from);
     },
     get speaking() {
       return !!speech;
@@ -156,6 +182,7 @@ function audioEffects() {
     },
     play(from: number, to: number, seconds: number, volume = 0.058) {
       if (!context || context.state !== "running") return;
+      if (!canPlay(context, seconds, volume)) return;
       const time = context.currentTime;
       const tone = context.createOscillator();
       const gain = context.createGain();
@@ -170,6 +197,7 @@ function audioEffects() {
     },
     impact(volume: number, length: number, freq: number) {
       if (!context || context.state !== "running") return;
+      if (!canPlay(context, length, volume)) return;
       if (!buffer) {
         buffer = context.createBuffer(
           1,
@@ -226,11 +254,11 @@ export function createMission(
   for (const wing of party.wings) scene.add(wing.model, wing.beam.beam);
   let santaShot = 0,
     radio = 0,
-    loss: keyof typeof ambushStops = "Dasher",
+    loss: keyof typeof hitTimes = "Dasher",
     blastIndex = 0,
     flak = 0;
   const ctx = hud.getContext("2d")!;
-  const sound = audioEffects();
+  const sound = audioEffects(mobile);
   let musicGain = 1,
     roomLevel = 1,
     combatLevel = 0;
@@ -247,28 +275,33 @@ export function createMission(
   const host = santa();
   const hero = pilot();
   const sled = sleigh();
-  const shadows = [host, hero, sled].map((model) => {
-    const disc = new T.Mesh(
-      new T.CircleGeometry(1, 24),
-      new T.MeshBasicMaterial({
-        color: 0x161128,
-        transparent: true,
-        opacity: 0.31,
-        depthWrite: false,
-      }),
-    );
-    disc.rotation.x = -Math.PI / 2;
-    disc.scale.set(
-      model === sled ? 1.1 : 0.55,
-      model === sled ? 1.74 : 0.54,
-      1,
-    );
-    scene.add(disc);
-    return { model, disc };
-  });
+  const shadows = [host, hero, sled, ...party.wings.map((w) => w.model)].map(
+    (model) => {
+      const disc = new T.Mesh(
+        new T.CircleGeometry(1, 24),
+        new T.MeshBasicMaterial({
+          color: 0x161128,
+          transparent: true,
+          opacity: 0.31,
+          depthWrite: false,
+        }),
+      );
+      disc.rotation.x = -Math.PI / 2;
+      disc.scale.set(
+        model === sled ? 1.1 : 0.55,
+        model === sled ? 1.74 : 0.54,
+        1,
+      );
+      scene.add(disc);
+      return { model, disc };
+    },
+  );
   const team = new T.Group();
   team.add(sled, hero, host);
   scene.add(team);
+  const launch = launchBay(team, hero);
+  scene.add(launch.rig);
+  const run = deliveryRun(scene, world.chimneys);
   const medal = new T.Mesh(
     new T.CylinderGeometry(0.147, 0.147, 0.052, 32),
     new T.MeshStandardMaterial({
@@ -303,11 +336,7 @@ export function createMission(
   hero.add(lamp);
 
   const house = lodge(0xb23836);
-  const gift = figure((g) => {
-    box(g, 0xf52637, 0, 0, 0, 0.87, 0.82, 0.81);
-    box(g, 0xffde4b, 0, 0, 0, 0.18, 0.837, 0.832);
-    box(g, 0xffde4b, 0, 0, 0, 0.902, 0.843, 0.16);
-  });
+  const gift = wrappedPresent(0xf52637);
   scene.add(house, gift);
   const crowd = new T.Group();
   scene.add(crowd);
@@ -481,6 +510,8 @@ export function createMission(
     flash = 0;
     aimX = aimY = 0;
     if (next === "flight") {
+      launch.reset();
+      run.reset();
       spawned = cleared = 0;
       spawnIn = 0.14;
       shield = Math.min(100, shield + 26);
@@ -529,7 +560,7 @@ export function createMission(
   }
   function interact() {
     if (paused || elapsed < 0.38) return;
-    if (phase === "brief" || phase === "santa") sound.stopVoice();
+
     if (phase === "brief") {
       advance = 0.001;
       transition("yard");
@@ -669,10 +700,16 @@ export function createMission(
   }
   function support(dt: number) {
     ambush.beam.visible = false;
+    const runway = phase === "launch" ? 1 - ease((elapsed - 2.64) / 0.62) : 0;
+    const step =
+      phase === "launch"
+        ? time * 8 + Math.min(0, elapsed - 3.26) * 4
+        : time * 8;
     stride(
       hero,
-      time * 8,
+      step,
       airborne() || phase === "launch" || phase === "return",
+      runway,
     );
     santaShot -= dt;
     const escort = phase === "yard" && wave >= 3 && !advance;
@@ -701,7 +738,7 @@ export function createMission(
       const { model, side, beam } = wing;
       beam.beam.visible = false;
       const flying = airborne() || phase === "launch";
-      stride(model, time * 8 + i, flying);
+      stride(model, step + i, flying, runway);
       wing.exhaust.visible = flying && !wing.down;
       wing.exhaust.scale.z = 0.72 + 0.21 * Math.sin(time * 13 + i);
       if (!airborne() && phase !== "launch") {
@@ -710,12 +747,12 @@ export function createMission(
       }
       const p = team.position;
       const spread = Math.min(1, camera.aspect / 1.36);
-      const intercept =
-        phase === "flight" && delivered === ambushStops[wing.name];
-      if (intercept && !wing.down && elapsed >= 4.6) {
+      const untilHit = hitTimes[wing.name] - elapsed;
+      const intercept = phase === "flight" && untilHit <= 1.6;
+      if (intercept && !wing.down && untilHit <= 0) {
         wing.down = 0.001;
         loss = wing.name;
-        radio = 4.2;
+        radio = dialogue[loss][1] - dialogue[loss][0];
         void sound.speak(loss);
         detonate(point.copy(model.position).add(origin.set(0, 1, 0)), 1.35);
         sound.play(960, 56, 2.6, 0.18);
@@ -752,7 +789,7 @@ export function createMission(
         phase === "flight"
           ? Math.pow(0.5 + 0.5 * Math.sin(time * 1.68 + i * 1.67), 3)
           : 0;
-      const pullIn = intercept ? ease((elapsed - 3) / 1.23) : 0;
+      const pullIn = intercept ? ease((1.6 - untilHit) / 1.23) : 0;
       model.position.set(
         p.x +
           side *
@@ -787,8 +824,30 @@ export function createMission(
         -team.rotation.z + side * attack * 0.62 + 0.18 * Math.cos(time * 2 + i),
       );
       wing.exhaust.scale.z += attack * 1.55;
+      if (phase === "launch") {
+        const fan = ease((elapsed - 1.54) / 2.38);
+        model.position.x = T.MathUtils.lerp(
+          side * (outer ? 4.13 : 2.11),
+          model.position.x,
+          fan,
+        );
+        model.position.y = T.MathUtils.lerp(
+          0.05 + 0.09 * Math.abs(Math.sin(elapsed * 12 + i)),
+          model.position.y,
+          fan,
+        );
+        model.position.z = T.MathUtils.lerp(
+          outer ? -1.12 : -3.16,
+          model.position.z,
+          fan,
+        );
+        model.rotation.x = -team.rotation.x;
+        model.rotation.z += side * 0.57 * Math.sin(Math.PI * fan);
+        wing.exhaust.scale.z *=
+          ease((elapsed - 0.6) / 0.94) * (1 + 2 * Math.sin(Math.PI * fan));
+      }
       if (phase !== "flight") continue;
-      if (intercept && elapsed > 4.18) {
+      if (intercept && untilHit < 0.42) {
         ambush.fire(
           origin.set(p.x - side * 16, p.y + 7, -32),
           point.copy(model.position).add(toTarget.set(0, 1, 0)),
@@ -1001,7 +1060,9 @@ export function createMission(
       recovery = 2.6;
       for (const foe of [...enemies]) removeFoe(foe);
       clearShots();
-      spawned = cleared = elapsed = 0;
+      spawned = cleared = 0;
+      // Shield recovery freezes the escort. Keep deliveries and radio cues in sync.
+      if (phase !== "flight") elapsed = 0;
       spawnIn = 0.35;
       shield = 100;
       sound.stopVoice();
@@ -1038,7 +1099,7 @@ export function createMission(
       spawn(
         (!flying && spawned === count - 1) ||
           (flying
-            ? delivered >= 3 && spawned % 5 === 3
+            ? elapsed >= 5 && spawned % 5 === 3
             : wave >= 2 && spawned % 5 === 2),
       );
       spawnIn = flying
@@ -1055,8 +1116,8 @@ export function createMission(
       const a = enemy.age + enemy.seed;
       if (flying) {
         const run = enemy.age % 6;
-        const dive = delivered % 3 === 1;
-        const pincer = delivered % 3 === 2;
+        const dive = elapsed >= 6 && elapsed < 12;
+        const pincer = elapsed >= 12;
         p.z =
           -36 +
           Math.min(1, run / (dive ? 2.64 : 3.75)) * 26 -
@@ -1380,6 +1441,15 @@ export function createMission(
     camera.rotation.set(pitch, yaw, 0, "YXZ");
   }
 
+  function landPresent(at: T.Vector3) {
+    delivered++;
+    burst(at, 0xffcf3b, 6);
+    if (delivered % 10 === 0) {
+      shield = Math.min(100, shield + 8);
+      sound.play(997, 1480, 0.31, 0.074);
+    }
+  }
+
   function fly(dt: number) {
     const p = team.position;
     if (phase === "flight" || phase === "boss") {
@@ -1406,52 +1476,26 @@ export function createMission(
         );
         flak = 0.81 + Math.random() * 0.96;
       }
-      if (phase === "flight") {
-        // Santa flies the route. Banking, altitude, and kills never gate a delivery.
-        if (delivered === stops - 1) {
-          if (elapsed >= 2.2) transition("boss");
-        } else if (elapsed >= secondsPerDelivery) {
-          burst(gift.position, 0xffd264, 44);
-          sound.play(997, 1480, 0.52, 0.113);
-          shield = Math.min(100, shield + 28);
-          delivered++;
-          elapsed = 0;
-        }
-      }
+      if (phase === "flight" && elapsed >= flightSeconds) transition("boss");
     } else {
       team.rotation.y = damp(team.rotation.y, 0, 5, dt);
       team.rotation.z = damp(team.rotation.z, 0, 5, dt);
       team.rotation.x = damp(team.rotation.x, 0, 5, dt);
-      if (elapsed >= 2.5 && elapsed - dt < 2.5) {
-        burst(gift.position, 0xffcf3b, 60);
-        sound.play(997, 1480, 0.52, 0.113);
-      }
-      if (elapsed >= 3.05) {
-        delivered++;
-        transition("return");
-      }
-    }
-    const last = phase === "drop";
-    const t = last ? elapsed / 2.5 : (elapsed - secondsPerDelivery + 2.6) / 2.6;
-    house.visible =
-      last || (phase === "flight" && delivered < stops - 1 && t >= 0);
-    gift.visible = house.visible && t < 1;
-    if (house.visible) {
-      const arc = Math.min(1, t);
-      house.position.set(
-        p.x + 3.6,
-        0,
-        (last ? -16 : -32) + (last ? 9 : 14) * arc,
-      );
+      const arc = Math.min(1, elapsed / 2.5);
+      house.position.set(p.x + 3.6, 0, -16 + 9 * arc);
       gift.position.lerpVectors(
-        last
-          ? point.set(p.x, p.y + 1.73, 0)
-          : point.set(p.x + Math.min(1.35, camera.aspect), p.y + 2.55, -1.94),
+        point.set(p.x, p.y + 1.73, 0),
         toTarget.set(house.position.x + 1.53, 5.1, house.position.z - 0.76),
         arc,
       );
-      gift.position.y += Math.sin(Math.PI * arc) * (last ? 2 : 4);
+      gift.position.y += Math.sin(Math.PI * arc) * 2;
       gift.rotation.set(arc * 6.28, arc * 6.28, 0);
+      if (elapsed >= 2.5 && elapsed - dt < 2.5) {
+        delivered++;
+        burst(gift.position, 0xffcf3b, 60);
+        sound.play(997, 1480, 0.52, 0.113);
+      }
+      if (elapsed >= 3.05) transition("return");
     }
     hero.position.y = Math.sin(time * 4) * 0.085;
     const dropView =
@@ -1472,26 +1516,34 @@ export function createMission(
     );
   }
 
-  function cinematic() {
+  function cinematic(dt: number) {
     if (phase === "launch") {
-      const t = ease(elapsed / 6);
-      team.position.set(2.3 * (1 - t), flightHeight * t, -4.2 * (1 - t));
-      camera.position.set(7.2 * (1 - t), 3.41 + 12.77 * t, 4.72 - 4.85 * t);
-      team.rotation.x = 0.2 * Math.sin(t * Math.PI);
-      if (elapsed > 0.28 + 0.64 * blastIndex) {
+      const t = elapsed;
+      launch.animate(t, camera, flightHeight);
+      if (t >= 1.45 && t - dt < 1.45) {
+        sound.impact(0.56, 1.2, 3700);
+        sound.play(158, 34, 1.12, 0.31);
+        for (const side of [-1, 1])
+          burst(point.set(side * 0.62, 0.22, 1.62), cyan, 30);
+      }
+      if (t >= 2.91 && t - dt < 2.91) {
+        sound.impact(0.37, 1.5, 1700);
+        sound.play(88, 520, 1.08, 0.14);
+      }
+      // Flak brackets the runway, then chases the team into the sky.
+      if (blastIndex < 7 && t >= 2.03 + blastIndex * 0.49) {
         const side = blastIndex % 2 ? 1 : -1;
         detonate(
           point.set(
-            team.position.x + side * (5 + (blastIndex % 3)),
-            team.position.y + 1.44,
-            -12 - (blastIndex % 4),
+            side * (6.7 + blastIndex * 0.48),
+            team.position.y + 1.38,
+            -16 - blastIndex * 1.5,
           ),
-          2.8 + blastIndex * 0.16,
+          2.87 + blastIndex * 0.28,
         );
         blastIndex++;
       }
-      camera.lookAt(team.position.x, team.position.y + 1.8, -5);
-      if (elapsed >= 6) transition("flight");
+      if (t >= launchDuration) transition("flight");
     } else if (phase === "return") {
       const t = ease(elapsed / 9);
       team.position.set(returnFrom.x * (1 - t), returnFrom.y * (1 - t), -5 * t);
@@ -1629,11 +1681,12 @@ export function createMission(
       phase === "flight" ||
       phase === "boss" ||
       breakingOut();
+    const tally = delivered + " / " + stops + " PRESENTS DELIVERED";
     if (fight) {
       const flying = airborne();
       const required = waves[wave];
       title = flying
-        ? "SANTA    /    " + delivered + " OF " + stops + " DELIVERED"
+        ? tally
         : "NORTH POLE    /    SECTOR 0" +
           (wave + 1) +
           "    /    " +
@@ -1650,7 +1703,7 @@ export function createMission(
       if (phase === "boss") {
         const hp = boss.nodes.reduce((total, n) => total + n.hp, 0);
         const max = boss.nodes.reduce((total, n) => total + n.max, 0);
-        title = "FINAL INTERCEPT    /    THE BLACK FROST";
+        title = compact ? tally : "BLACK FROST    •    " + tally;
         objective = !hp
           ? "Sky clear. Santa’s making the last drop!"
           : boss.exposed()
@@ -1812,11 +1865,11 @@ export function createMission(
         if (!mobile || roll > 0)
           label(
             roll > 0 ? "EVADE   " + roll.toFixed(1) : "SPACE   /   EVADE",
-            width - 24,
+            mobile ? 22 : width - 24,
             mobile ? height - 128 : height - 73,
             roll > 0 ? "#8c96ab" : "#6af4ff",
             12,
-            "right",
+            mobile ? "left" : "right",
           );
       }
       const incoming = rounds.some(
@@ -1898,20 +1951,10 @@ export function createMission(
       if (phase === "flight") {
         const span = Math.min(310, width * 0.57);
         const y = mobile ? 104 : 89;
-        const recent = delivered > 0 && elapsed < 2.1 && !recovery;
         ctx.fillStyle = "#0d1935";
         ctx.fillRect(middle - span / 2, y, span, 4);
-        ctx.fillStyle = recent ? "#83fff2" : "#ffcf64";
-        ctx.fillRect(
-          middle - span / 2,
-          y,
-          span * (recent ? 1 : elapsed / secondsPerDelivery),
-          4,
-        );
-        if (recent)
-          label("+1 PRESENT DELIVERED", middle, y + 22, "#83fff2", 14);
-        else if (gift.visible)
-          label("SANTA DROPPING PRESENT", middle, y + 22, "#ffdc86", 13);
+        ctx.fillStyle = "#ffcf64";
+        ctx.fillRect(middle - span / 2, y, (span * delivered) / stops, 4);
       }
       if (mobile) {
         if (phase === "flight")
@@ -1930,7 +1973,7 @@ export function createMission(
           crouch < 0.26
         )
           label("Drag to aim and fire", middle, height - 44, "#f9d599", 12);
-        if (phase === "flight" && elapsed < 4 && delivered === 0)
+        if (phase === "flight" && elapsed < 3.3)
           panel(
             "Touch raiders to fire   ·   Stick to dodge",
             height > 510 ? height - 157 : height - 105,
@@ -1945,7 +1988,7 @@ export function createMission(
         label("∞   LASER", width - 24, height - 48, "#ccfffb", 15, "right");
         if (
           (time - alarmAt < 5 && phase === "yard") ||
-          (phase === "flight" && delivered === 0 && elapsed < 5)
+          (phase === "flight" && elapsed < 3.3)
         )
           panel(
             flying
@@ -2004,13 +2047,20 @@ export function createMission(
         height - 79,
       );
     } else if (phase === "launch") {
-      title = "NORTH POLE   /   11:59 PM";
-      objective = "Santa delivers   /   You shoot the raiders";
+      const fade = 1 - ease((elapsed - 4.74) / 1.32);
+      const bar = height * 0.078 * fade;
+      ctx.fillStyle = "#03060b";
+      ctx.fillRect(0, 0, width, bar);
+      ctx.fillRect(0, height - bar, width, bar);
+      if (elapsed > 3.85) {
+        title = "NORTH POLE   /   11:59 PM";
+        objective = "Santa delivers   /   You shoot the raiders";
+      } else if (!paused) return;
     } else if (phase === "drop") {
-      title = "SANTA’S DELIVERY   ·   " + (delivered + 1) + " / " + stops;
+      title = tally;
       objective = elapsed > 2.5 ? "Down the chimney!" : "Special delivery";
     } else if (phase === "return") {
-      title = "ALL 12 PRESENTS DELIVERED";
+      title = tally;
       objective = "Returning to the North Pole";
     } else {
       title = "THE ORDER OF THE NORTHERN LIGHTS";
@@ -2061,7 +2111,9 @@ export function createMission(
             : "Press P or click to resume"
           : phase === "boss"
             ? "Retrying the final intercept"
-            : "Retrying this " + (phase === "yard" ? "sector" : "delivery"),
+            : phase === "yard"
+              ? "Retrying this sector"
+              : "Rejoining the sleigh",
         middle,
         height / 2 + 24,
       );
@@ -2112,7 +2164,7 @@ export function createMission(
       if (wave >= 2) stageRescue();
     } else if (phase === "home") walk(dt);
     else if (airborne()) fly(dt);
-    else cinematic();
+    else cinematic(dt);
     party.group.visible = inside && wave >= 2 && !advance;
     boss.hull.visible = phase === "boss";
     if (!boss.hull.visible) boss.beam.beam.visible = false;
@@ -2122,8 +2174,10 @@ export function createMission(
     }
     const flying = airborne();
     const inSquare = !flying && phase !== "launch" && phase !== "return";
-    world.square.visible = !flying && !inside;
-    world.village.visible = flying;
+    const launching = phase === "launch";
+    launch.rig.visible = launching;
+    world.square.visible = !launching && !flying && !inside;
+    world.village.visible = flying || launching;
     noseGlow.visible = inside;
     noseGlow.intensity = 3.3 + 0.36 * Math.sin(time * 2);
     noseGlow.distance = 6;
@@ -2144,22 +2198,31 @@ export function createMission(
     // Keep Santa out of the chase camera until it clears the back of the sleigh.
     host.visible =
       (!flying && phase !== "launch") ||
-      (phase === "launch" && camera.position.z - team.position.z > 1.4) ||
+      (launching &&
+        (elapsed < 1.45 || camera.position.z - team.position.z > 1.4)) ||
       camera.position.z > 2.9 ||
       camera.position.x - team.position.x > 2.6;
     hero.visible = !inSquare || phase === "medal";
     medal.visible = phase === "medal" && elapsed > 4;
     ribbon.visible = phase === "medal" && elapsed > 6;
     harness.visible = !inSquare;
-    if (!flying) house.visible = gift.visible = false;
+    house.visible = phase === "drop";
+    gift.visible = house.visible && elapsed < 2.5;
     camera.updateMatrixWorld();
     team.updateMatrixWorld();
+    support(dt);
     for (const { model, disc } of shadows) {
-      disc.visible = inSquare && team.visible && model.visible;
+      disc.visible =
+        (inSquare || (launching && elapsed < 3.8)) &&
+        team.visible &&
+        model.visible;
+      if (!disc.visible) continue;
+      disc.material.opacity = launching
+        ? 0.48 * (1 - ease((elapsed - 2.7) / 1.1))
+        : 0.31;
       model.getWorldPosition(disc.position);
       disc.position.y = 0.043;
     }
-    support(dt);
     if (
       phase === "yard" ||
       phase === "flight" ||
@@ -2201,19 +2264,27 @@ export function createMission(
     sparks.count = Math.min(240, bits.length);
     sparks.instanceMatrix.needsUpdate = true;
     if (sparks.instanceColor) sparks.instanceColor.needsUpdate = true;
+    const distance = launching ? runwayDistance(elapsed) : 0;
+    const scroll = launching ? distance - runwayDistance(elapsed - dt) : 0;
+    const speed = launching
+      ? scroll / Math.max(dt, 0.001)
+      : phase === "drop"
+        ? 3
+        : flying
+          ? cruiseSpeed
+          : 0;
     world.update(
       dt,
       time,
       camera,
-      phase === "flight" || phase === "boss"
-        ? dodge > 0
-          ? 74
-          : 32
-        : phase === "drop"
-          ? 3
-          : 0,
+      speed,
+      launching ? distance - 66 : Infinity,
+      dodge > 0 ? 74 : speed,
     );
-    effects.update(dt, camera);
+    if (phase === "flight") {
+      run.update(elapsed, team.position, camera.aspect, landPresent);
+    }
+    effects.update(dt, camera, scroll);
     renderer.render(scene, camera);
     if (phase === "entry" && camera.position.x < hallDoor.x + 1.62)
       crossThreshold(camera, elapsed);

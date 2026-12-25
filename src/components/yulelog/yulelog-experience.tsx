@@ -161,7 +161,12 @@ function Thumbstick({ world, mode }: { world: React.RefObject<YulelogWorld | nul
       type="button"
       aria-label={flying ? "Steer sleigh" : strafe ? "Strafe" : "Walk"}
       className="absolute z-20 grid size-[clamp(92px,23vmin,124px)] touch-none place-items-center rounded-full border border-white/40 bg-black/30 text-white/75 shadow-lg active:bg-black/50"
-      style={{ left: "max(22px,env(safe-area-inset-left))", bottom: "max(40px,env(safe-area-inset-bottom))" }}
+      style={{
+        ...(strafe || flying
+          ? { right: "max(22px,env(safe-area-inset-right))" }
+          : { left: "max(22px,env(safe-area-inset-left))" }),
+        bottom: "max(40px,env(safe-area-inset-bottom))",
+      }}
       onPointerDown={(e) => {
         if (pointer.current !== null) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -956,7 +961,7 @@ export default function YulelogExperience() {
               aria-label={airFight ? "Evade" : "Take cover"}
               className="absolute z-20 grid size-[76px] touch-none place-content-center rounded-full border-2 border-cyan-100/60 bg-slate-950/60 text-xs font-bold tracking-wider text-cyan-50 shadow-lg active:bg-cyan-700"
               style={{
-                right: "max(22px,env(safe-area-inset-right))",
+                left: "max(22px,env(safe-area-inset-left))",
                 bottom: "max(38px,env(safe-area-inset-bottom))",
               }}
               onPointerDown={(e) => {
