@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { MissionMode } from "@/lib/solstice-mission";
 import type { YulelogWorld } from "@/lib/yulelog-world";
-import type { RunResult } from "@/lib/solstice-score";
+import { formatPoints, type Victory } from "@/lib/solstice-score";
 import { startRun, YulelogScores } from "./yulelog-scores";
 
 const FIRE_SRC = "/yulelog/hearth.mp4";
@@ -199,14 +199,14 @@ function Thumbstick({ world, mode }: { world: React.RefObject<YulelogWorld | nul
   );
 }
 
-export default function YulelogExperience() {
+export default function YulelogExperience({ target = null }: { target?: number | null } = {}) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hudRef = useRef<HTMLCanvasElement>(null);
   const phaseRef = useRef<"room" | "entry" | "ground" | "flight" | "return">("room");
   const scoreLevel = useRef(0.46);
   const [inMission, setInMission] = useState(false);
-  const [result, setResult] = useState<RunResult | null>(null);
+  const [result, setResult] = useState<Victory | null>(null);
   const [ticket, setTicket] = useState<string | null>(null);
   const [touch, setTouch] = useState(false);
   const [mode, setMode] = useState<PlayMode>("room");
@@ -535,7 +535,10 @@ export default function YulelogExperience() {
             if (phase === "entry") {
               setResult(null);
               setTicket(null);
-              void startRun().then(setTicket);
+              void startRun().then((id) => {
+                if (id) worldRef.current?.setTicket(id);
+                setTicket(id);
+              });
               setMenuOpen(false);
               return;
             }
@@ -578,7 +581,14 @@ export default function YulelogExperience() {
             setMode(next);
           },
           openingFov,
-          setResult,
+          (victory) => {
+            stopMouseLookFromEffect();
+            if (document.pointerLockElement === stageRef.current) document.exitPointerLock();
+            dragRef.current = null;
+            pressedKeys.current.clear();
+            syncMoveFromEffect();
+            setResult(victory);
+          },
         );
         applyLookFromEffect();
         syncMoveFromEffect();
@@ -1061,10 +1071,14 @@ export default function YulelogExperience() {
           )}
         </>
       )}
-      {result && !inMission && (
-        <div hidden={looking || note === "reading" || menuOpen}>
-          <YulelogScores result={result} ticket={ticket} />
-        </div>
+      {target && !result && !inMission && !looking && note === "away" && !menuOpen && (
+        <p className="pointer-events-none absolute inset-x-0 top-24 mx-auto w-fit rounded-full border border-amber-200/40 bg-[#102d27]/95 px-4 py-2 text-center text-sm text-amber-50 sm:top-6">
+          ★ Beat {formatPoints(target)} pts · Find Santa’s letter
+        </p>
+      )}
+      {result && (
+        <YulelogScores victory={result} ticket={ticket} target={target}
+          hidden={inMission || looking || note === "reading" || menuOpen} />
       )}
       {note === "reading" && (
         <div className="absolute inset-0 z-50 flex touch-pan-y items-center justify-center overflow-auto bg-[#120b07]/60 p-3 backdrop-blur-[4px]">

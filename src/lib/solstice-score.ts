@@ -34,3 +34,10 @@ export function finishRun(stats: RunStats): RunResult {
   }
   return { ...stats, points, best };
 }
+
+export type Victory = {
+  result: RunResult;
+  photo: HTMLCanvasElement;
+  replay: ArrayBuffer | null;
+  resume: () => void;
+};

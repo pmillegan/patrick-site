@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import YulelogExperience from "@/components/yulelog/yulelog-experience";
+import { readChallenge } from "@/lib/solstice-receipts";
+import { formatPoints } from "@/lib/solstice-score";
 import { siteUrl } from "@/lib/seo";
 
 const title = "Yule Log";
@@ -10,36 +12,51 @@ const shareDescription =
   "Play as Rudolph. Rescue Santa, blast through the North Pole, and lead the sleigh in a Christmas Eve dogfight. Can you top the leaderboard?";
 const canonicalPath = "/yulelog";
 const previewImage = {
-  url: "/yulelog/scene.jpg?v=3",
+  url: `${siteUrl}/yulelog/sleigh-flight.jpg`,
+  secureUrl: `${siteUrl}/yulelog/sleigh-flight.jpg`,
+  type: "image/jpeg",
   width: 1200,
   height: 630,
   alt: "Rudolph and the reindeer dodge explosions and fire lasers over a snowy village as a present drops.",
 };
 
-export const metadata: Metadata = {
-  title,
-  description,
-  alternates: {
-    canonical: canonicalPath,
-  },
-  openGraph: {
-    type: "website",
-    siteName: "Patrick Millegan",
-    locale: "en_US",
-    url: canonicalPath,
-    title: shareTitle,
-    description: shareDescription,
-    images: [previewImage],
-  },
-  twitter: {
-    card: "summary_large_image",
-    site: "@pmillegan",
-    creator: "@pmillegan",
-    title: shareTitle,
-    description: shareDescription,
-    images: [{ url: previewImage.url, alt: previewImage.alt }],
-  },
-};
+type Props = { searchParams: Promise<{ beat?: string | string[] }> };
+
+export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
+  const { beat } = await searchParams;
+  const target = readChallenge(beat);
+  const headline = target
+    ? `I scored ${formatPoints(target)} saving Christmas. Can you beat me?`
+    : shareTitle;
+  const invitation = target
+    ? "Play as Rudolph, rescue Santa and lead the sleigh. Beat my score and send your own challenge!"
+    : shareDescription;
+  const url = target ? `${canonicalPath}?beat=${beat}` : canonicalPath;
+  return {
+    title: target ? { absolute: headline } : title,
+    description: invitation,
+    alternates: {
+      canonical: url,
+    },
+    openGraph: {
+      type: "website",
+      siteName: "Patrick Millegan",
+      locale: "en_US",
+      url,
+      title: headline,
+      description: invitation,
+      images: [previewImage],
+    },
+    twitter: {
+      card: "summary_large_image",
+      site: "@pmillegan",
+      creator: "@pmillegan",
+      title: headline,
+      description: invitation,
+      images: [{ url: previewImage.url, alt: previewImage.alt }],
+    },
+  };
+}
 
 export const viewport: Viewport = {
   themeColor: "#090503",
@@ -61,15 +78,13 @@ const jsonLd = {
   },
 };
 
-export default function YulelogPage() {
+export default async function YulelogPage({ searchParams }: Props) {
+  const target = readChallenge((await searchParams).beat);
   return (
     <main className="relative h-[100dvh] w-full overflow-hidden bg-[#090503]">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-      />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
       <h1 className="sr-only">Yule Log</h1>
-      <YulelogExperience />
+      <YulelogExperience target={target} />
     </main>
   );
 }

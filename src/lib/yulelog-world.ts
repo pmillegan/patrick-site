@@ -1,7 +1,7 @@
 import { doorstep } from "./solstice-sky";
 import { hallDoor } from "./solstice-bunker";
 import { createMission, type MissionMode } from "./solstice-mission";
-import type { RunResult } from "./solstice-score";
+import type { Victory } from "./solstice-score";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -11,6 +11,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 export type YulelogWorld = {
+  setTicket: (ticket: string) => void;
   interact: () => boolean;
   aim: (dx: number, dy: number) => void;
   sight: (x: number,y: number) => void;
@@ -1275,7 +1276,7 @@ export function createYulelogWorld(
   mobile: boolean,
   onMode:(mode: MissionMode)=>void,
   openingFov: () => number,
-  onResult: (result: RunResult) => void,
+  onResult: (result: Victory) => void,
 ): YulelogWorld {
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -2101,6 +2102,7 @@ export function createYulelogWorld(
       onPhase("entry");
       return true;
     },
+    setTicket(ticket) { mission?.setTicket(ticket); },
     aim(dx, dy) {
       if (active) mission?.look(dx, dy);
     },

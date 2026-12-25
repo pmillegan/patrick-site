@@ -11,7 +11,8 @@ import {
   wrappedPresent,
 } from "./solstice-deliveries";
 import { cannon } from "./solstice-armory";
-import { finishRun, formatPoints, type RunResult } from "./solstice-score";
+import { finishRun, formatPoints, type RunResult, type Victory } from "./solstice-score";
+import { Recording, buttons } from "./solstice-replay";
 import { rescueParty, tracer } from "./solstice-rescue";
 import { dreadnought } from "./solstice-boss";
 import {
@@ -135,7 +136,7 @@ function audioEffects(mobile: boolean) {
   }
   return {
     unlock() {
-      if (!window.AudioContext) return;
+      if (typeof window === "undefined" || !window.AudioContext) return;
       if (!context) {
         const audio = new AudioContext({
           latencyHint: mobile ? "playback" : "interactive",
@@ -231,8 +232,8 @@ function audioEffects(mobile: boolean) {
 }
 
 export function createMission(
-  renderer: T.WebGLRenderer,
-  hud: HTMLCanvasElement,
+  renderer: T.WebGLRenderer | null,
+  hud: HTMLCanvasElement | null,
   returnHome: (
     photo: HTMLCanvasElement,
     view: T.PerspectiveCamera,
@@ -243,16 +244,18 @@ export function createMission(
   mix: (room: number, score: number) => void,
   mobile: boolean,
   onMode: (mode: MissionMode) => void,
-  onResult: (result: RunResult) => void,
+  onResult: (victory: Victory) => void,
 ) {
   const world = northPole();
   const { scene } = world;
   const camera = new T.PerspectiveCamera(64, 1, 0.04, 200);
   camera.rotation.order = "YXZ";
   scene.add(camera);
-  const bunkerScene = bunker();
+  const bunkerScene = renderer ? bunker() : {
+    root: new T.Group(), passage: new T.Group(), update() {}, lightHall() {},
+  };
   scene.add(bunkerScene.root);
-  const effects = combatEffects(scene);
+  const effects = renderer ? combatEffects(scene) : null;
   const party = rescueParty();
   const santaBeam = tracer(0xffbe32);
   const ambush = tracer(0xff4221);
@@ -266,7 +269,7 @@ export function createMission(
     loss: keyof typeof hitTimes = "Dasher",
     blastIndex = 0,
     flak = 0;
-  const ctx = hud.getContext("2d")!;
+  const ctx = (hud && hud.getContext("2d"))!;
   const sound = audioEffects(mobile);
   let musicGain = 1,
     roomLevel = 1,
@@ -460,6 +463,7 @@ export function createMission(
   const bits: { p: T.Vector3; v: T.Vector3; life: number; color: T.Color }[] =
     [];
   function burst(origin: T.Vector3, paint: number, count = 16) {
+    if (!renderer) return;
     for (let i = 0; i < count; i++)
       bits.push({
         p: origin.clone(),
@@ -480,7 +484,7 @@ export function createMission(
     dodge = 0,
     roll = 0;
   function detonate(pos: T.Vector3, scale: number) {
-    effects.explode(pos, scale);
+    effects?.explode(pos, scale);
     burst(pos, 0xff9a21, 34);
     burst(pos, 0xffda8f, 18);
     sound.impact(0.72, 1.26, 4500);
@@ -518,7 +522,13 @@ export function createMission(
   const returnFrom = vector();
   const walkStart = -5.85;
   const approachTime = 1.65;
-  const photo = document.createElement("canvas");
+  const photo = renderer ? document.createElement("canvas") : null;
+  let viewing = false;
+  let resultsShown = false;
+  let recording: Recording | null = null;
+  let replay: ArrayBuffer | null = null;
+  let pendingButtons = 0;
+  let variation = 0;
   let photographed = false,
     width = 0,
     height = 0;
@@ -556,6 +566,10 @@ export function createMission(
       spawnIn = 0.14;
       shield = Math.min(100, shield + 26);
     }
+    if (next === "drop") {
+      replay = recording?.finish() ?? null;
+      recording = null;
+    }
     if (next === "home") {
       yaw = 0;
       pitch = -0.04;
@@ -583,7 +597,6 @@ export function createMission(
     }
     if (next === "medal") {
       result = finishRun({ guards, raiders, hits, bossTenths });
-      onResult(result);
       team.position.set(0, 0.58, -4);
       team.rotation.set(0, 0, 0);
       hero.position.set(0.69, 0, 0);
@@ -604,7 +617,8 @@ export function createMission(
     return breakingOut() && elapsed > 0.74;
   }
   function interact() {
-    if (paused || elapsed < 0.38) return;
+    if (viewing || paused || elapsed < 0.38) return;
+    if (phase === "brief" || phase === "santa") pendingButtons |= buttons.interact;
 
     if (phase === "brief") {
       advance = 0.001;
@@ -975,13 +989,17 @@ export function createMission(
   }
 
   function resize() {
+    if (!renderer || !hud) return;
     width = renderer.domElement.clientWidth || innerWidth;
     height = renderer.domElement.clientHeight || innerHeight;
     const ratio = Math.min(devicePixelRatio, 2);
     hud.width = width * ratio;
     hud.height = height * ratio;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    camera.aspect = width / height;
+    setAspect(Math.fround(width / height));
+  }
+  function setAspect(aspect: number) {
+    camera.aspect = aspect;
     camera.fov =
       mobile && camera.aspect < 0.9
         ? clamp(
@@ -997,6 +1015,7 @@ export function createMission(
   resize();
 
   function takePhoto() {
+    if (!renderer || !photo) return;
     photo.width = photo.height = 640;
     const print = photo.getContext("2d")!;
     const source = renderer.domElement;
@@ -1034,7 +1053,8 @@ export function createMission(
 
   function spawn(heavy: boolean) {
     const model = foes[(airborne() ? 2 : 0) + (heavy ? 1 : 0)].clone();
-    const seed = spawned * 2.42 + wave * 3 + delivered;
+    // Bind later patrols to the ticket without waiting for a network call at the door.
+    const seed = spawned * 2.42 + wave * 3 + delivered + (wave >= 2 ? variation : 0);
     const size = heavy ? 1.28 : 1;
     model.scale.setScalar(size);
     if (airborne()) {
@@ -1361,7 +1381,7 @@ export function createMission(
     }
     if (crossing(distressAt)) void sound.speak("entry");
     if (crossing(revealAt)) {
-      effects.explode(point.set(-3.44, 2.45, -4.2), 3.12);
+      effects?.explode(point.set(-3.44, 2.45, -4.2), 3.12);
       sound.impact(0.57, 1.42, 1300);
       sound.play(74, 26, 1.4, 0.22);
       score("ground");
@@ -1551,7 +1571,7 @@ export function createMission(
       flak -= dt;
       if (flak <= 0 && !boss.dying) {
         const side = Math.random() > 0.5 ? 1 : -1;
-        effects.explode(
+        effects?.explode(
           point.set(
             p.x + side * (10 + Math.random() * 10),
             p.y + Math.random() * 11 - 3,
@@ -2267,9 +2287,28 @@ export function createMission(
   }
 
   function frame(dt: number) {
+    if (viewing) return;
     if (paused) {
       drawHud();
       return;
+    }
+    if (recording) {
+      dt = Math.fround(dt);
+      const flying = airborne();
+      const aiming = phase === "ambush" || phase === "yard" || breakingOut();
+      if (flying) {
+        aimX = Math.fround(aimX);
+        aimY = Math.fround(aimY);
+      } else if (aiming) {
+        yaw = Math.fround(clamp(yaw, -1.26, 1.26));
+        pitch = Math.fround(clamp(pitch, -0.72, 0.68));
+      }
+      input.forward = Math.round(clamp(input.forward, -1, 1) * 127) / 127;
+      input.strafe = Math.round(clamp(input.strafe, -1, 1) * 127) / 127;
+      recording.record(dt, camera.aspect, flying ? aimX : aiming ? yaw : 0,
+        flying ? aimY : aiming ? pitch : 0, input.forward, input.strafe,
+        pendingButtons | (firing ? buttons.fire : 0) | (duck ? buttons.cover : 0) | (mobile ? buttons.mobile : 0));
+      pendingButtons = 0;
     }
     if (phase === "boss" && elapsed === 0 && dt > 0) void sound.speak("boss");
     elapsed += dt;
@@ -2318,7 +2357,7 @@ export function createMission(
     world.opening.visible = entering;
     if (entering) {
       drawHud();
-      returnHome(photo, camera, elapsed - approachTime);
+      if (photo) returnHome(photo, camera, elapsed - approachTime);
       if (camera.position.z - doorstep < camera.near) return;
     }
     const flying = airborne();
@@ -2334,7 +2373,7 @@ export function createMission(
     bunkerScene.root.visible = inside;
     bunkerScene.passage.visible = phase === "entry";
     world.darken(phase !== "medal" && phase !== "home" && !entering, inside);
-    renderer.toneMappingExposure = inside ? 0.84 : flying ? 0.83 : 0.96;
+    if (renderer) renderer.toneMappingExposure = inside ? 0.84 : flying ? 0.83 : 0.96;
     gun.base.visible =
       phase === "entry" ||
       phase === "ambush" ||
@@ -2399,6 +2438,10 @@ export function createMission(
       )
         shoot();
     }
+    if (!renderer) {
+      if (phase === "flight") run.update(elapsed, team.position, camera.aspect, landPresent);
+      return;
+    }
     laser.visible = trail.visible = flash > 0;
     for (let i = bits.length - 1; i >= 0; i--) {
       const b = bits[i];
@@ -2439,7 +2482,7 @@ export function createMission(
     if (phase === "flight") {
       run.update(elapsed, team.position, camera.aspect, landPresent);
     }
-    effects.update(dt, camera, scroll);
+    effects?.update(dt, camera, scroll);
     if (entering) {
       renderer.autoClear = false;
       renderer.clearDepth();
@@ -2450,13 +2493,49 @@ export function createMission(
       crossThreshold(camera, elapsed);
     if (phase === "medal" && elapsed >= 10 && !photographed) takePhoto();
     drawHud();
+    if (phase === "medal" && photographed && elapsed >= 10.4 && !resultsShown && result && photo) {
+      resultsShown = viewing = true;
+      onResult({ result, photo, replay, resume: () => { viewing = false; } });
+      replay = null;
+    }
   }
 
   return {
     frame,
+    setTicket(ticket: string) {
+      variation = parseInt(ticket.slice(0, 8), 16) / 2 ** 32 * Math.PI * 2;
+    },
+    // Only supply controls. Every transition, damage event and point still
+    // comes from the same simulation, including both rescues and the boss.
+    replayStep(data: DataView, i: number) {
+      const flags = data.getUint8(i + 18);
+      if (flags & buttons.interact) interact();
+      if (flags & buttons.dodge) this.jump(true);
+      duck = Boolean(flags & buttons.cover);
+      firing = Boolean(flags & buttons.fire);
+      input.forward = data.getInt8(i + 16) / 127;
+      input.strafe = data.getInt8(i + 17) / 127;
+      const aspect = data.getFloat32(i + 4);
+      if (aspect !== camera.aspect) setAspect(aspect);
+      const horizontal = data.getFloat32(i + 8);
+      const vertical = data.getFloat32(i + 12);
+      if (airborne()) {
+        aimX = Math.fround(clamp(horizontal, -0.98, 0.98));
+        aimY = Math.fround(clamp(vertical, -0.96, 0.96));
+      } else if (phase === "yard" || phase === "ambush" || breakingOut()) {
+        yaw = Math.fround(clamp(horizontal, -1.26, 1.26));
+        pitch = Math.fround(clamp(vertical, -0.72, 0.68));
+      }
+      frame(data.getFloat32(i));
+      return phase === "drop" ? { guards, raiders, hits, bossTenths } : null;
+    },
     resize,
     interact,
     start() {
+      viewing = resultsShown = false;
+      pendingButtons = variation = cooldown = 0;
+      replay = null;
+      recording = renderer ? new Recording() : null;
       sound.unlock();
       sound.stopVoice();
       musicGain = 1;
@@ -2506,7 +2585,7 @@ export function createMission(
       }
     },
     sight(px: number, py: number) {
-      if (paused || (phase !== "flight" && phase !== "boss")) return;
+      if (!hud || paused || (phase !== "flight" && phase !== "boss")) return;
       const bounds = hud.getBoundingClientRect();
       if (!bounds.width || !bounds.height) return;
       aimX = clamp((2 * (px - bounds.left)) / bounds.width - 1, -0.98, 0.98);
@@ -2527,12 +2606,14 @@ export function createMission(
       duck = held;
       if (paused || !held) return;
       if ((phase === "flight" || phase === "boss") && roll <= 0) {
+        pendingButtons |= buttons.dodge;
         dodge = 0.73;
         roll = 2.65;
         sound.impact(0.23, 0.88, 2933);
       } else if (phase === "home" && y === 0) velocity = 5.4;
     },
     pause(value = !paused) {
+      if (viewing) return;
       paused = value;
       sound.pause(paused);
       if (mobile) {
@@ -2544,7 +2625,7 @@ export function createMission(
     },
     dispose() {
       sound.dispose();
-      effects.dispose();
+      effects?.dispose();
       scene.add(...foes);
       scene.traverse((o) => {
         if (

@@ -16,6 +16,9 @@ const cylinder = new T.CylinderGeometry(1, 1, 1, 12);
 
 // Bake the little painted wooden figures into a single draw call per moving part.
 export function figure(draw: (root: T.Group) => void) {
+  // The server replays transforms and hit tests without baking render geometry.
+  if (typeof document === "undefined")
+    return new T.Mesh(cube, new T.MeshStandardMaterial());
   const root = new T.Group();
   draw(root);
   root.updateMatrixWorld();
