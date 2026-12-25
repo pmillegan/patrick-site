@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { headers } from "next/headers";
 import PersonJsonLd from "@/components/person-json-ld";
 import SiteChrome from "@/components/site-chrome";
 import { defaultSiteDescription, siteUrl, socialMetadata } from "@/lib/seo";
@@ -32,11 +33,22 @@ export const metadata: Metadata = {
   ...socialMetadata(),
 };
 
-export default function RootLayout({
+const FULLSCREEN_ROUTES = ["/yulelog"];
+
+function isFullscreenRoute(pathname: string) {
+  return FULLSCREEN_ROUTES.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`),
+  );
+}
+
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const pathname = (await headers()).get("x-pathname") ?? "";
+  const fullscreen = isFullscreenRoute(pathname);
+
   return (
     <html
       lang="en"
@@ -55,7 +67,7 @@ export default function RootLayout({
         suppressHydrationWarning
       >
         <PersonJsonLd />
-        <SiteChrome>{children}</SiteChrome>
+        {fullscreen ? children : <SiteChrome>{children}</SiteChrome>}
       </body>
     </html>
   );

@@ -13,6 +13,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     "/usc/submit",
     "/darkvoid",
     "/crokinole",
+    "/yulelog",
   ];
 
   const staticEntries: MetadataRoute.Sitemap = staticPaths.map((path) => ({

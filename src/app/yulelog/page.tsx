@@ -1,0 +1,72 @@
+import type { Metadata, Viewport } from "next";
+import YulelogExperience from "@/components/yulelog/yulelog-experience";
+import { siteUrl } from "@/lib/seo";
+
+const title = "Yule Log";
+const description =
+  "A photoreal Christmas yule log. Watch the fire, look around the hearth, and see how long you have been sitting with it.";
+const canonicalPath = "/yulelog";
+const previewImage = {
+  url: "/yulelog/hearth.jpg",
+  width: 1920,
+  height: 1080,
+  alt: "A yule log burning in a brick fireplace",
+};
+
+export const metadata: Metadata = {
+  title,
+  description,
+  alternates: {
+    canonical: canonicalPath,
+  },
+  openGraph: {
+    type: "website",
+    siteName: "Patrick Millegan",
+    locale: "en_US",
+    url: canonicalPath,
+    title,
+    description,
+    images: [previewImage],
+  },
+  twitter: {
+    card: "summary_large_image",
+    site: "@pmillegan",
+    creator: "@pmillegan",
+    title,
+    description,
+    images: [{ url: previewImage.url, alt: previewImage.alt }],
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#090503",
+  colorScheme: "dark",
+};
+
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  name: "Yule Log",
+  url: `${siteUrl}${canonicalPath}`,
+  description,
+  isAccessibleForFree: true,
+  inLanguage: "en",
+  author: {
+    "@type": "Person",
+    name: "Patrick Millegan",
+    url: siteUrl,
+  },
+};
+
+export default function YulelogPage() {
+  return (
+    <main className="relative h-[100dvh] w-full overflow-hidden bg-[#090503]">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
+      <h1 className="sr-only">Yule Log</h1>
+      <YulelogExperience />
+    </main>
+  );
+}
