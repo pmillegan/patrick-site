@@ -988,10 +988,10 @@ export default function YulelogExperience({ target = null }: { target?: number |
       {touch && ready && note !== "reading" && (
         <>
           {canMove && !menuOpen && <Thumbstick world={worldRef} mode={mode} />}
-          {(groundFight || airFight) && (
+          {groundFight && (
             <button
               type="button"
-              aria-label={airFight ? "Evade" : "Take cover"}
+              aria-label="Take cover"
               className="absolute z-20 grid size-[76px] touch-none place-content-center rounded-full border-2 border-cyan-100/60 bg-slate-950/60 text-xs font-bold tracking-wider text-cyan-50 shadow-lg active:bg-cyan-700"
               style={{
                 left: "max(22px,env(safe-area-inset-left))",
@@ -1005,7 +1005,7 @@ export default function YulelogExperience({ target = null }: { target?: number |
               onPointerCancel={() => worldRef.current?.jump(false)}
               onLostPointerCapture={() => worldRef.current?.jump(false)}
             >
-              {airFight ? "EVADE" : "COVER"}
+              COVER
             </button>
           )}
           {inMission && mode !== "paused" && (

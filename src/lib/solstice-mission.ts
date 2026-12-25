@@ -1905,7 +1905,11 @@ export function createMission(
               team.position.y + 1.58 - boss.anchor.y,
             ) >= 2.9;
           label(
-            safe ? "CLEAR OF BEAM" : "BEAM LOCK   /   BANK OR EVADE",
+            safe
+              ? "CLEAR OF BEAM"
+              : mobile
+                ? "BEAM LOCK   /   STEER AWAY"
+                : "BEAM LOCK   /   BANK OR EVADE",
             middle,
             height * 0.61,
             safe ? "#79ffed" : "#ff755a",
@@ -2027,14 +2031,14 @@ export function createMission(
           );
         }
         ctx.stroke();
-        if (!mobile || roll > 0)
+        if (!mobile)
           label(
             roll > 0 ? "EVADE   " + roll.toFixed(1) : "SPACE   /   EVADE",
-            mobile ? 22 : width - 24,
-            mobile ? height - 128 : height - 73,
+            width - 24,
+            height - 73,
             roll > 0 ? "#8c96ab" : "#6af4ff",
             12,
-            mobile ? "left" : "right",
+            "right",
           );
       }
       const incoming = rounds.some(
@@ -2144,7 +2148,7 @@ export function createMission(
           label("Drag to aim and fire", middle, height - 44, "#f9d599", 12);
         if (phase === "flight" && elapsed < 3.3)
           panel(
-            "Touch raiders to fire   ·   Stick to dodge",
+            "Touch raiders to fire   ·   Stick to steer",
             height > 510 ? height - 157 : height - 105,
           );
       } else {

@@ -11,13 +11,14 @@ const shareTitle = "Help save Christmas!";
 const shareDescription =
   "Play as Rudolph. Rescue Santa, blast through the North Pole, and lead the sleigh in a Christmas Eve dogfight. Can you top the leaderboard?";
 const canonicalPath = "/yulelog";
+const previewUrl = `${siteUrl}/yulelog/rescue-santa.jpg`;
 const previewImage = {
-  url: `${siteUrl}/yulelog/sleigh-flight.jpg`,
-  secureUrl: `${siteUrl}/yulelog/sleigh-flight.jpg`,
+  url: previewUrl,
+  secureUrl: previewUrl,
   type: "image/jpeg",
   width: 1200,
   height: 630,
-  alt: "Rudolph and the reindeer dodge explosions and fire lasers over a snowy village as a present drops.",
+  alt: "Rudolph blasts the locks off Santa’s cell with a laser as sparks fly across the North Pole detention hall.",
 };
 
 type Props = { searchParams: Promise<{ beat?: string | string[] }> };
