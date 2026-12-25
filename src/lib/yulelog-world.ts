@@ -1,3 +1,5 @@
+import { hallDoor } from "./solstice-bunker";
+import { createMission, type MissionMode } from "./solstice-mission";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -7,10 +9,15 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 export type YulelogWorld = {
+  interact: () => boolean;
+  aim: (dx: number, dy: number) => void;
+  sight: (x: number,y: number) => void;
+  fire: (on: boolean) => void;
+  pause: (value?: boolean) => void;
   setLook: (yaw: number, pitch: number) => void;
   setFov: (fov: number) => void;
   setMove: (forward: number, strafe: number, sprint?: boolean) => void;
-  jump: () => void;
+  jump: (held?:boolean) => void;
   resetPose: () => void;
   resize: () => void;
   dispose: () => void;
@@ -22,8 +29,8 @@ const START_FOV = 68;
 const EYE_HEIGHT = 1.42;
 const PORTRAIT_EYE_HEIGHT = 1.52;
 const START_X = 0.08;
-const START_Z = 3.15;
-const PORTRAIT_START_Z = 4.05;
+const START_Z = 0.82;
+const PORTRAIT_START_Z = 3.55;
 const WALK_SPEED = 2.35;
 const SPRINT_SPEED = 7.6;
 const JUMP_SPEED = 5.1;
@@ -77,6 +84,8 @@ function clamp(value: number, min: number, max: number) {
 }
 
 const WALK_OBSTACLES = [
+  { x: 2.72, z: -3.35, radius: 0.53 },
+  { x: 3.79, z: -3.35, radius: 0.53 },
   { x: -2.42, z: -1.42, radius: 1.7 },
   { x: 2.35, z: 0.85, radius: 0.72 },
   { x: 3.35, z: 1.55, radius: 0.32 },
@@ -526,6 +535,7 @@ function addOutdoorWorld(scene: THREE.Scene, sky: THREE.Texture) {
   outdoors.add(cottageGlow);
 
   scene.add(outdoors);
+  return outdoors;
 }
 
 function addBox(
@@ -1167,16 +1177,108 @@ function addCurtain(
   addBow(parent, [position[0] - 0.02, position[1] + 0.1, position[2]], "#d4b15a");
 }
 
+function writingDesk(room: THREE.Group, wood: THREE.Material, trim: THREE.Material) {
+  const desk = new THREE.Group();
+  desk.position.set(3.28, 0, -3.35);
+  room.add(desk);
+  const brass = new THREE.MeshStandardMaterial({ color: "#dca34a", metalness: 0.38, roughness: 0.32 });
+  const pine = new THREE.MeshStandardMaterial({ color: "#124135", roughness: 0.67 });
+  const paper = new THREE.MeshStandardMaterial({ color: "#f7dfb7" });
+  const wine = new THREE.MeshStandardMaterial({ color: "#702023" });
+  addRoundedBox(desk, [1.93, 0.09, 0.96], [0, 0.85, 0], wood, 0.023);
+  addBox(desk, [1.84, 0.025, 0.9], [0, 0.795, 0], brass);
+  addBox(desk, [1.77, 0.18, 0.85], [0, 0.69, 0], trim);
+  for (const side of [-1, 1]) {
+    for (const z of [-0.34, 0.34]) {
+      addBox(desk, [0.1, 0.64, 0.1], [0.8 * side, 0.32, z], wood);
+      addBox(desk, [0.113, 0.06, 0.113], [0.8 * side, 0.08, z], brass);
+    }
+    addRoundedBox(desk, [0.84, 0.148, 0.043], [0.44 * side, 0.69, 0.439], wood, 0.009);
+    addRoundedBox(desk, [0.18, 0.032, 0.04], [0.44 * side, 0.69, 0.47], brass, 0.013);
+  }
+  addBox(desk, [1.04, 0.012, 0.62], [0, 0.901, 0.082], brass);
+  addBox(desk, [1.02, 0.013, 0.6], [0, 0.905, 0.082], pine);
+  [wine, pine, wood].forEach((cover, i) => {
+    const book = new THREE.Group();
+    book.position.set(0.665, 0.903 + i * 0.081, -0.064);
+    book.rotation.y = 0.11 - 0.18 * i;
+    desk.add(book);
+    addBox(book, [0.34, 0.075, 0.45], [0, 0.036, 0], cover);
+    addBox(book, [0.33, 0.054, 0.43], [0, 0.036, 0.016], paper);
+  });
+
+  // Brass banker's lamp with a green glass shade.
+  const lamp = new THREE.Group();
+  lamp.position.set(-0.646, 0.897, -0.18);
+  desk.add(lamp);
+  addRoundedBox(lamp, [0.3, 0.055, 0.21], [0, 0.03, 0], brass, 0.022);
+  addBox(lamp, [0.028, 0.48, 0.028], [0, 0.28, -0.04], brass);
+  addBox(lamp, [0.415, 0.026, 0.03], [0, 0.5, -0.04], brass);
+  for (const s of [-1, 1])
+    addBox(lamp, [0.024, 0.025, 0.205], [s * 0.202, 0.5, 0.052], brass);
+  addRoundedBox(lamp, [0.39, 0.172, 0.226], [0, 0.52, 0.14],
+    new THREE.MeshStandardMaterial({ color: "#0b6444", emissive: "#094234", roughness: 0.22 }), 0.071);
+  addRoundedBox(lamp, [0.35, 0.038, 0.19], [0, 0.45, 0.14],
+    new THREE.MeshBasicMaterial({ color: "#ffe793" }), 0.018);
+  const light = new THREE.PointLight("#ffcd81", 0.79, 1.88);
+  light.position.set(0.12, 0.385, 0.24);
+  lamp.add(light);
+
+  const letter = new THREE.Group();
+  desk.add(letter);
+  letter.position.set(-0.011, 1.069, 0.109);
+  letter.rotation.set(-0.64, -0.16, 0);
+  const address = canvasTexture((ctx, w, h) => {
+    ctx.fillStyle = "#ffedc2";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#ae643b";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(15, 15, w - 30, h - 30);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#983a2d";
+    ctx.font = "bold 33px Georgia";
+    ctx.fillText("✦    NORTH POLE POST    ✦", w / 2, 81);
+    ctx.fillStyle = "#45231d";
+    ctx.font = "italic bold 129px Georgia";
+    ctx.fillText("Rudolph", w / 2, 286);
+    ctx.beginPath();
+    ctx.moveTo(16, h - 16);
+    ctx.lineTo(w / 2, 339);
+    ctx.lineTo(w - 16, h - 16);
+    ctx.stroke();
+  }, 896, 512);
+  addRoundedBox(letter, [0.64, 0.366, 0.018], [0, 0, 0], paper, 0.008);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.366),
+    new THREE.MeshStandardMaterial({ map: address, emissiveMap: address, emissive: "#887153" }));
+  face.position.z = 0.011;
+  letter.add(face);
+  const seal = new THREE.Mesh(new THREE.CylinderGeometry(0.057, 0.055, 0.018, 20),
+    new THREE.MeshStandardMaterial({color: "#b61d1d", emissive: "#721004", roughness: 0.38}));
+  seal.position.set(0, -0.095, 0.022);
+  seal.rotation.x = Math.PI / 2;
+  letter.add(seal);
+  for (let i = 0; i < 3; i++)
+    addBox(letter, [0.067, 0.006, 0.005], [0, -0.095, 0.033], brass).rotation.z = i * Math.PI / 3;
+  return { letter, address, seal };
+}
+
 export function createYulelogWorld(
   canvas: HTMLCanvasElement,
   fireVideo: HTMLVideoElement,
+  hud: HTMLCanvasElement,
+  onDoor: (near: boolean) => void,
+  onPhase: (phase: "room" | "entry" | "ground" | "flight" | "return") => void,
+  mixEntry: (room: number, score: number) => void,
+  onNote: (state: "away" | "near" | "reading") => void,
+  mobile: boolean,
+  onMode:(mode: MissionMode)=>void,
 ): YulelogWorld {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
     alpha: false,
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile?1.35:2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.96;
@@ -1202,7 +1304,7 @@ export function createYulelogWorld(
   rugMap.wrapT = THREE.ClampToEdgeWrapping;
   const night = skyTexture();
   const snowMap = snowflakeTexture();
-  const pictures = [
+  const pictures: THREE.Texture[] = [
     pictureTexture("cabin"),
     pictureTexture("village"),
     pictureTexture("holly"),
@@ -1245,7 +1347,28 @@ export function createYulelogWorld(
   addBox(room, [9.4, 0.1, 8.6], [0, 3.68, 0.15], ceilingMat);
   addBox(room, [9.4, 3.7, 0.12], [0, 1.82, -4.05], wallMat);
   addBox(room, [9.4, 3.7, 0.12], [0, 1.82, 4.35], wallMat);
-  addBox(room, [0.12, 3.7, 8.6], [-4.65, 1.82, 0.15], wallMat);
+  const hinge = new THREE.Group();
+  hinge.position.set(-4.65, 0, -0.55);
+  room.add(hinge);
+  // Keep the wallpaper and wood grain continuous around the jamb.
+  function leftPanel(
+    material: THREE.Material, z0: number, z1: number, bottom: number, top: number,
+  ) {
+    const wood = material === wainscotMat;
+    const x = wood ? -4.56 : -4.65;
+    const panel = addBox(room, [wood ? 0.06 : 0.12, top - bottom, z1 - z0],
+      [x, (bottom + top) / 2, (z0 + z1) / 2], material);
+    const { position, normal, uv } = panel.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      if (normal.getX(i) < 0.99) continue;
+      const z = panel.position.z + position.getZ(i);
+      const y = panel.position.y + position.getY(i);
+      uv.setXY(i, 0.5 - (z - 0.15) / (wood ? 8.2 : 8.6), wood ? y / 0.92 : (y + 0.03) / 3.7);
+    }
+  }
+  leftPanel(wallMat, -4.15, -0.55, -0.03, 3.67);
+  leftPanel(wallMat, 0.95, 4.45, -0.03, 3.67);
+  leftPanel(wallMat, -0.55, 0.95, 2.43, 3.67);
   addBox(room, [0.12, 3.7, 2.55], [4.65, 1.82, -2.72], wallMat);
   addBox(room, [0.12, 3.7, 4.05], [4.65, 1.82, 2.28], wallMat);
   addBox(room, [0.12, 1.05, 1.7], [4.65, 0.52, -0.55], wallMat);
@@ -1253,7 +1376,8 @@ export function createYulelogWorld(
 
   addBox(room, [9.1, 0.92, 0.06], [0, 0.46, -3.96], wainscotMat);
   addBox(room, [9.1, 0.92, 0.06], [0, 0.46, 4.26], wainscotMat);
-  addBox(room, [0.06, 0.92, 8.2], [-4.56, 0.46, 0.15], wainscotMat);
+  leftPanel(wainscotMat, -3.95, -0.55, 0, 0.92);
+  leftPanel(wainscotMat, 0.95, 4.25, 0, 0.92);
   addBox(room, [0.06, 0.92, 2.4], [4.56, 0.46, -2.7], wainscotMat);
   addBox(room, [0.06, 0.92, 3.9], [4.56, 0.46, 2.25], wainscotMat);
 
@@ -1334,7 +1458,11 @@ export function createYulelogWorld(
   const fireLight = new THREE.PointLight("#ff9a4a", 4.6, 11, 1.45);
   fireLight.position.set(0, 0.95, -2.85);
   fireLight.castShadow = true;
-  fireLight.shadow.mapSize.set(1024, 1024);
+  const shadowSize = mobile ? 512 : 1024;
+  fireLight.shadow.mapSize.set(shadowSize, shadowSize);
+  // The hearth light stays in place. Only moving objects change its shadow.
+  fireLight.shadow.autoUpdate = !mobile;
+  fireLight.shadow.needsUpdate = true;
   room.add(fireLight);
 
   const emberLight = new THREE.PointLight("#ff5a1f", 1.7, 5.5);
@@ -1417,19 +1545,73 @@ export function createYulelogWorld(
 
   addGarlandRun(room, [-4.45, 2.62, -3.7], [-1.7, 2.62, -3.92], 18, lights);
   addGarlandRun(room, [1.7, 2.62, -3.92], [4.45, 2.62, -3.7], 18, lights);
-  addGarlandRun(room, [-4.52, 2.58, -3.6], [-4.52, 2.58, 3.9], 28, lights);
+  addGarlandRun(room, [-4.52, 2.58, -3.6], [-4.52, 2.73, -0.75], 13, lights);
+  addGarlandRun(room, [-4.52, 2.73, -0.75], [-4.52, 2.73, 1.15], 10, lights);
+  addGarlandRun(room, [-4.52, 2.73, 1.15], [-4.52, 2.58, 3.9], 13, lights);
   addGarlandRun(room, [4.52, 2.58, 1.15], [4.52, 2.58, 3.9], 12, lights);
   addGarlandRun(room, [4.52, 2.58, -3.6], [4.52, 2.58, -1.55], 10, lights);
   addGarlandRun(room, [-4.3, 2.42, 4.18], [4.3, 2.42, 4.18], 30, lights);
   addGarlandRun(room, [3.7, 2.62, -1.42], [4.5, 2.62, -1.42], 6, lights);
   addGarlandRun(room, [3.7, 2.62, 0.32], [4.5, 2.62, 0.32], 6, lights);
 
-  addWreath(room, [-4.52, 2.05, 0.2], Math.PI / 2, 0.28);
+  // The casing stays on the wall. The painted door and hardware swing into the bay.
+  const casing = new THREE.MeshStandardMaterial({ color: "#ffe8b8", roughness: 0.62 });
+  const enamel = new THREE.MeshStandardMaterial({ color: "#a62025", roughness: 0.44 });
+  const bevel = new THREE.MeshStandardMaterial({ color: "#d04332", roughness: 0.35 });
+  const inset = new THREE.MeshStandardMaterial({ color: "#681416", roughness: 0.6 });
+  const brass = new THREE.MeshStandardMaterial({
+    color: "#ffce69", metalness: 0.48, roughness: 0.28, emissive: "#70380c", emissiveIntensity: 0.42,
+  });
+  for (const side of [-1, 1]) {
+    addBox(room, [0.19, 2.45, 0.15], [-4.57, 1.225, 0.2 + side * 0.825], casing);
+    addBox(room, [0.036, 2.45, 0.04], [-4.467, 1.225, 0.2 + side * 0.86], casing);
+    addBox(room, [0.21, 0.21, 0.19], [-4.56, 0.105, 0.2 + side * 0.835], casing);
+  }
+  addBox(room, [0.19, 0.14, 1.81], [-4.57, 2.5, 0.2], casing);
+  addBox(room, [0.24, 0.05, 1.91], [-4.55, 2.58, 0.2], casing);
+  addBox(room, [0.29, 0.046, 1.5], [-4.55, 0.023, 0.2], woodTrim);
+  addBox(hinge, [0.12, 2.43, 1.5], [0, 1.215, 0.75], enamel);
+  for (const [y, h] of [[0.55, 0.71], [1.74, 1.09]]) {
+    for (const z of [0.43, 1.07]) {
+      addRoundedBox(hinge, [0.042, h, 0.5], [0.079, y, z], bevel, 0.018);
+      addBox(hinge, [0.012, h - 0.061, 0.44], [0.102, y, z], inset);
+      addRoundedBox(hinge, [0.035, h - 0.14, 0.36], [0.123, y, z], enamel, 0.015);
+    }
+  }
+  for (const y of [0.32, 1.06, 2.13]) {
+    addBox(hinge, [0.05, 0.16, 0.048], [0.078, y, 0.032], brass);
+  }
+  addRoundedBox(hinge, [0.04, 0.33, 0.114], [0.086, 1.03, 1.36], brass, 0.018);
+  addBox(hinge, [0.12, 0.061, 0.061], [0.15, 1.11, 1.36], brass);
+  const handle = brass.clone();
+  handle.emissive.set("#ffab33");
+  addRoundedBox(hinge, [0.068, 0.061, 0.275], [0.209, 1.11, 1.26], handle, 0.025);
+  addWreath(hinge, [0.212, 1.8, 0.75], Math.PI / 2, 0.335);
+  const spill = new THREE.PointLight(0x80bcff, 0, 3.5);
+  spill.position.set(-4.19, 1.13, 0.64);
+  room.add(spill);
   addWreath(room, [0.15, 1.78, 4.22], Math.PI, 0.36);
   addWreath(room, [4.48, 2.28, -0.55], -Math.PI / 2, 0.2);
 
   addFramedPicture(room, pictures[0], [-2.55, 2.02, -3.92], 0, [0.62, 0.76]);
-  addFramedPicture(room, pictures[1], [2.55, 2.02, -3.92], 0, [0.62, 0.76]);
+  const oldPrint = addFramedPicture(room, pictures[1], [2.55, 2.02, -3.92], 0, [0.62, 0.76]);
+  const memoryKey = "yulelog-solstice-portrait";
+  let portraitFrame: THREE.Group | undefined;
+  function hangPhoto(data: string) {
+    if (!data.startsWith("data:image/jpeg;base64,")) return;
+    const texture = new THREE.TextureLoader().load(data);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    pictures.push(texture);
+    oldPrint.visible = false;
+    if (portraitFrame) portraitFrame.visible = false;
+    portraitFrame = addFramedPicture(room, texture, [2.55, 1.82, -3.92], 0, [1.08, 1.08]);
+    const print = portraitFrame.children.at(-1) as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+    print.material.emissiveMap = texture;
+    print.material.emissive.setScalar(0.68);
+  }
+  try {
+    hangPhoto(localStorage.getItem(memoryKey) ?? "");
+  } catch { /* Storage is optional. */ }
   addFramedPicture(room, pictures[2], [-4.52, 2.08, -1.7], Math.PI / 2, [0.46, 0.58]);
   addFramedPicture(room, pictures[3], [-4.52, 2.08, 1.85], Math.PI / 2, [0.46, 0.58]);
   addFramedPicture(room, pictures[4], [4.52, 2.08, 2.35], -Math.PI / 2, [0.46, 0.58]);
@@ -1481,6 +1663,9 @@ export function createYulelogWorld(
   );
   addBow(consoleTable, [0, 1.04, 0.02], "#d4b15a");
   room.add(consoleTable);
+  const desk = writingDesk(room, woodTrim, wainscotMat);
+  let nearNote = false;
+  let reading = false;
 
   addCurtain(room, [4.42, 1.82, -1.52]);
   addCurtain(room, [4.42, 1.82, 0.42]);
@@ -1523,7 +1708,7 @@ export function createYulelogWorld(
   addBox(room, [0.05, 1.38, 0.05], [4.48, 1.82, -0.55], woodTrim);
   addBox(room, [0.05, 0.05, 1.52], [4.48, 1.82, -0.55], woodTrim);
 
-  addOutdoorWorld(scene, night);
+  const outdoors = addOutdoorWorld(scene, night);
 
   const moonLight = new THREE.DirectionalLight("#c9dbff", 0.85);
   moonLight.position.set(12, 8, -1.4);
@@ -1645,7 +1830,67 @@ export function createYulelogWorld(
     applyCamera();
   };
 
+  let mission: ReturnType<typeof createMission> | undefined;
+  let active = false;
+  let nearDoor = false;
+  const entry = { from: new THREE.Vector3(), turn: 0, pitch: 0, fov: 0 };
+  const roomBackground = scene.background;
+
+  // Looking down the hall (+X) corresponds to looking left in the cabin (-X).
+  // Draw the room over the live freight bay until the open door is behind us.
+  function crossThreshold(view: THREE.PerspectiveCamera, seconds: number) {
+    const face = THREE.MathUtils.smoothstep(seconds, 0, 0.93);
+    const open = THREE.MathUtils.smoothstep(seconds, hallDoor.opens, hallDoor.clear);
+    camera.position.set(hallDoor.x - view.position.x - 4.65, view.position.y, 0.2 + hallDoor.z - view.position.z);
+    camera.position.lerp(entry.from, 1 - face);
+    camera.rotation.set(
+      THREE.MathUtils.lerp(entry.pitch, view.rotation.x, face),
+      Math.PI + view.rotation.y + entry.turn * (1 - face),
+      view.rotation.z * face, "YXZ",
+    );
+    camera.fov = THREE.MathUtils.lerp(entry.fov, view.fov, face);
+    camera.updateProjectionMatrix();
+    hinge.rotation.y = -open * Math.PI * 0.52;
+    if (mobile && open > 0 && open < 1) fireLight.shadow.needsUpdate = true;
+    spill.intensity = open * (1.28 + 0.61 * Math.cos(seconds * 6));
+    handle.emissiveIntensity = 0.15 + (1 - open) * 0.7;
+    renderer.toneMappingExposure = 0.96 - open * 0.12;
+    if (seconds < hallDoor.opens) {
+      bloom.strength = 0.14 * (1 - face);
+      composer.render();
+      return;
+    }
+    outdoors.visible = false;
+    scene.background = null;
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    renderer.render(scene, camera);
+    renderer.autoClear = true;
+    scene.background = roomBackground;
+    outdoors.visible = true;
+  }
+  function returnHome(photo: string) {
+    active = false;
+    hinge.rotation.y = spill.intensity = 0;
+    fireLight.shadow.needsUpdate = true;
+    bloom.strength = 0.14;
+    renderer.toneMappingExposure = 0.96;
+    hangPhoto(photo);
+    try {
+      localStorage.setItem(memoryKey, photo);
+    } catch { /* Still display the photo for this visit. */ }
+    placeAtStart();
+    walked = true;
+    posX = 2.46;
+    posZ = -1.18;
+    yaw = 0;
+    pitch = 0.08;
+    applyCamera();
+    onPhase("room");
+  }
+
   const resize = () => {
+    mission?.resize();
     const width = canvas.clientWidth || window.innerWidth;
     const height = canvas.clientHeight || window.innerHeight;
     const aspect = width / Math.max(height, 1);
@@ -1673,8 +1918,25 @@ export function createYulelogWorld(
     timer.update(timestamp);
     const t = timer.getElapsed();
     const dt = Math.min(timer.getDelta(), 0.05);
-    if (moveForward !== 0 || moveStrafe !== 0) {
-      const length = Math.hypot(moveForward, moveStrafe) || 1;
+    if (active) {
+      mission?.frame(Math.min(timer.getDelta(), 0.12));
+      frame = requestAnimationFrame(animate);
+      return;
+    }
+    const distance = Math.hypot(posX + 4.56, posZ - 0.2);
+    handle.emissiveIntensity = distance < 1.9 ? 1.6 + Math.sin(t * 4) : 0.08;
+    if (nearDoor !== (distance < 1.65)) {
+      nearDoor = distance < 1.65;
+      onDoor(nearDoor);
+    }
+    const noteDistance = Math.hypot(posX - 3.28, posZ + 3.24);
+    if (!reading && nearNote !== (noteDistance < 1.82)) {
+      nearNote = noteDistance < 1.82;
+      onNote(nearNote ? "near" : "away");
+    }
+    desk.seal.material.emissiveIntensity = 0.75 + 0.55 * Math.sin(t * 3);
+    if (!reading && (moveForward !== 0 || moveStrafe !== 0)) {
+      const length = Math.max(1, Math.hypot(moveForward, moveStrafe));
       const forward = moveForward / length;
       const strafe = moveStrafe / length;
       const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
@@ -1764,21 +2026,63 @@ export function createYulelogWorld(
   frame = requestAnimationFrame(animate);
 
   return {
+    interact() {
+      if (active) {
+        mission?.interact();
+        return true;
+      }
+      if (nearNote) {
+        reading = !reading;
+        desk.letter.visible = !reading;
+        fireLight.shadow.needsUpdate = true;
+        onNote(reading ? "reading" : "near");
+        return true;
+      }
+      if (!nearDoor) return false;
+      entry.from.copy(camera.position);
+      const angle = camera.rotation.y - Math.PI / 2;
+      entry.turn = Math.atan2(Math.sin(angle), Math.cos(angle));
+      entry.pitch = camera.rotation.x;
+      entry.fov = camera.fov;
+      mission ??= createMission(renderer, hud, returnHome, onPhase, crossThreshold, mixEntry,mobile,onMode);
+      mission.start();
+      mission.move(moveForward, moveStrafe, sprinting);
+      active = true;
+      nearDoor = false;
+      onDoor(false);
+      onPhase("entry");
+      return true;
+    },
+    aim(dx, dy) {
+      if (active) mission?.look(dx, dy);
+    },
+    sight(x,y){ if(active) mission?.sight(x,y); },
+    fire(on) {
+      if (active) mission?.fire(on);
+    },
+    pause(value) {
+      if (active) mission?.pause(value);
+    },
     setLook(nextYaw, nextPitch) {
+      if (active) return;
       yaw = nextYaw;
       pitch = nextPitch;
       applyCamera();
     },
     setFov(fov) {
+      if (active || reading) return;
       camera.fov = fov;
       camera.updateProjectionMatrix();
     },
     setMove(forward, strafe, sprint = false) {
+      if (active) mission?.move(forward, strafe, sprint);
       moveForward = forward;
       moveStrafe = strafe;
       sprinting = sprint;
     },
-    jump() {
+    jump(held=true) {
+      if (active) return mission?.jump(held);
+      if(!held) return;
       if (!grounded) {
         return;
       }
@@ -1796,6 +2100,7 @@ export function createYulelogWorld(
     resize,
     dispose() {
       disposed = true;
+      mission?.dispose();
       cancelAnimationFrame(frame);
       timer.dispose();
       fireTexture.dispose();
@@ -1806,6 +2111,7 @@ export function createYulelogWorld(
       night.dispose();
       snowMap.dispose();
       rugMap.dispose();
+      desk.address.dispose();
       treeBark.dispose();
       needlesMap.dispose();
       pictures.forEach((texture) => texture.dispose());
