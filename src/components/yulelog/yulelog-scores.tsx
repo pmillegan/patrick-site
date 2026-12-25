@@ -41,8 +41,10 @@ export function YulelogScores({
   const print = useRef<HTMLCanvasElement>(null);
   const [proof, setProof] = useState<Proof | null>(null);
   const [failure, setFailure] = useState("");
-  const [shared, setShared] = useState("");
-  const [manual, setManual] = useState(false);
+  const linkInput = useRef<HTMLInputElement>(null);
+  const copyAttempt = useRef(0);
+  const [feedback, setFeedback] = useState<{ id: number; copied: boolean } | null>(null);
+  const manual = feedback?.copied === false;
   const link = proof ? `${siteUrl}/yulelog?beat=${proof.challenge}` : `${siteUrl}/yulelog`;
   const dialog = useRef<HTMLDialogElement>(null);
   const [leaders, setLeaders] = useState<Leader[] | null>(null);
@@ -94,12 +96,27 @@ export function YulelogScores({
     return () => cancelAnimationFrame(id);
   }, [photo, verify]);
 
+  useEffect(() => {
+    if (!feedback) return;
+    if (!feedback.copied) {
+      linkInput.current?.focus();
+      linkInput.current?.select();
+      return;
+    }
+    const timer = window.setTimeout(() => setFeedback(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
   async function copyLink() {
+    // Write on every click, including clicks during the confirmation.
+    // Only the latest attempt may change the message if writes finish out of order.
+    const id = ++copyAttempt.current;
+    setFeedback(null);
     try {
       await navigator.clipboard.writeText(link);
-      setShared("Link copied!");
+      if (id === copyAttempt.current) setFeedback({ id, copied: true });
     } catch {
-      setManual(true);
+      if (id === copyAttempt.current) setFeedback({ id, copied: false });
     }
   }
 
@@ -114,7 +131,7 @@ export function YulelogScores({
       });
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
-      setManual(true);
+      setFeedback({ id: ++copyAttempt.current, copied: false });
     }
   }
 
@@ -155,7 +172,12 @@ export function YulelogScores({
       <dialog
         ref={dialog}
         aria-labelledby="scores-title"
-        onClose={resume}
+        onClose={() => {
+          copyAttempt.current++;
+          setFeedback(null);
+          resume();
+        }}
+        onDoubleClick={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
         onPointerMove={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
@@ -228,24 +250,39 @@ export function YulelogScores({
               {proof && (
                 <button
                   type="button"
+                  aria-label="Copy link"
                   onClick={() => void copyLink()}
-                  className="rounded-full border border-[#977b50] px-4 py-2 text-sm font-semibold"
+                  className={`w-26 shrink-0 cursor-pointer rounded-full border py-2 text-sm font-semibold select-none active:scale-95 ${feedback?.copied ? "border-[#12382e] bg-[#12382e] text-white" : "border-[#977b50] hover:bg-amber-100"}`}
                 >
-                  Copy link
+                  {feedback?.copied ? (
+                    <span key={feedback.id} className="motion-safe:animate-[pulse_400ms_ease-out_1]">
+                      ✓ Copied
+                    </span>
+                  ) : (
+                    "Copy link"
+                  )}
                 </button>
               )}
             </div>
-            {manual && (
+            {(proof || manual) && (
               <input
-                aria-label="Game link"
+                ref={linkInput}
+                aria-label={proof ? "Challenge link" : "Game link"}
                 readOnly
                 value={link}
-                onFocus={(event) => event.target.select()}
-                className="mt-2 w-full rounded bg-white p-2 text-sm select-text"
+                onFocus={(event) => event.currentTarget.select()}
+                onClick={(event) => event.currentTarget.select()}
+                className={`mt-3 w-full min-w-0 rounded-lg border border-[#b99a68] bg-white/60 px-3 py-2 text-sm select-text ${manual ? "block" : "hidden sm:block"}`}
               />
             )}
             <p role="status" className="mt-2 text-xs text-[#653227]">
-              {shared || (proof ? "Share a link with this score. Your photo stays here." : "")}
+              <span key={feedback?.id}>
+                {manual
+                  ? "Link selected. Press ⌘C or Ctrl+C, or choose Copy."
+                  : feedback?.copied
+                    ? "Link copied! Paste it to share."
+                    : proof && "Share a link with this score. Your photo stays here."}
+              </span>
             </p>
           </div>
           <div>
@@ -263,12 +300,15 @@ export function YulelogScores({
                 <dd>{formatPoints(parts.air)}</dd>
                 <dt>Defense · {result.hits} hits taken</dt>
                 <dd>{formatPoints(parts.defense)}</dd>
+                <dt>Rescue · {(result.rescueTenths / 10).toFixed(1)}s</dt>
+                <dd>{formatPoints(parts.rescue)}</dd>
                 <dt>Boss · {(result.bossTenths / 10).toFixed(1)}s</dt>
                 <dd>{formatPoints(parts.speed)}</dd>
               </dl>
               <p className="mt-2 text-xs">
-                Keep up to 3,000 points by avoiding hits. Each hit costs 100 bonus points. Beat the boss
-                in under 45 seconds for 100 points per second left.
+                Defense starts at 3,000 points. Each hit costs 100. Earn 10 points per second under 90 in
+                ground combat and 100 per second under 45 against the boss. Pauses, dialogue and
+                cutscenes don’t count.
               </p>
             </details>
             {rank ? (

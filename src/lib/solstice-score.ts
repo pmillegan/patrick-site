@@ -3,6 +3,7 @@ export type RunStats = {
   raiders: number;
   hits: number;
   bossTenths: number;
+  rescueTenths: number;
 };
 
 export type RunResult = RunStats & { points: number; best: number };
@@ -10,13 +11,14 @@ export type Leader = { initials: string; points: number };
 
 export const formatPoints = (points: number) => points.toLocaleString("en-US");
 
-// Also calculated by yulelog_post in the database. Only player kills count.
-export function scoreParts({ guards, raiders, hits, bossTenths }: RunStats) {
+// Also calculated by yulelog_post_rescue in the database. Only player kills count.
+export function scoreParts({ guards, raiders, hits, bossTenths, rescueTenths }: RunStats) {
   return {
     mission: 10000,
     ground: guards * 100,
     air: raiders * 250,
     defense: Math.max(0, 30 - hits) * 100,
+    rescue: Math.max(0, 900 - rescueTenths),
     speed: Math.max(0, 450 - bossTenths) * 10,
   };
 }

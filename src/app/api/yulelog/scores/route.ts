@@ -68,6 +68,8 @@ export async function POST(request: Request) {
     const { verifyRun } = await import("@/lib/solstice-verify");
     const stats = verifyRun(ticket, data, meta.mobile);
     if (!stats || stats.bossTenths < 140 || stats.guards > 60 || stats.raiders > 64) return invalid();
+    // An already-open v1 game displayed no rescue bonus. Preserve that score.
+    if (meta.rules === 1) stats.rescueTenths = 900;
     const points = Object.values(scoreParts(stats)).reduce((sum, n) => sum + n, 0);
     return Response.json(
       { points, challenge: challengeFor(points), receipt: receiptFor(ticket, stats) },
@@ -98,7 +100,7 @@ export async function POST(request: Request) {
     return invalid();
   const stats = readReceipt(ticket, body.receipt);
   if (!stats) return invalid();
-  const { data, error } = await db.rpc("yulelog_post_verified", {
+  const { data, error } = await db.rpc("yulelog_post_rescue", {
     ticket,
     tag: initials,
     ...stats,

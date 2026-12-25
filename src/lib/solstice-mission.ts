@@ -518,6 +518,8 @@ export function createMission(
     protectedUntil = 0;
   let delivered = 0;
   let guards = 0, raiders = 0, hits = 0, bossTenths = 0;
+  let rescueSeconds = 0;
+  const runStats = () => ({ guards, raiders, hits, bossTenths, rescueTenths: Math.round(rescueSeconds * 10) });
   let result: RunResult | undefined;
   const returnFrom = vector();
   const walkStart = -5.85;
@@ -596,7 +598,7 @@ export function createMission(
       score("return");
     }
     if (next === "medal") {
-      result = finishRun({ guards, raiders, hits, bossTenths });
+      result = finishRun(runStats());
       team.position.set(0, 0.58, -4);
       team.rotation.set(0, 0, 0);
       hero.position.set(0.69, 0, 0);
@@ -2314,6 +2316,9 @@ export function createMission(
         pendingButtons | (firing ? buttons.fire : 0) | (duck ? buttons.cover : 0) | (mobile ? buttons.mobile : 0));
       pendingButtons = 0;
     }
+    // Only time playable ground combat. Players can linger during dialogue,
+    // pause, or wait for the camera to move without spending their bonus.
+    if ((phase === "yard" && !advance && enemies.length) || locksReady()) rescueSeconds += dt;
     if (phase === "boss" && elapsed === 0 && dt > 0) void sound.speak("boss");
     elapsed += dt;
     time += dt;
@@ -2531,7 +2536,7 @@ export function createMission(
         pitch = Math.fround(clamp(vertical, -0.72, 0.68));
       }
       frame(data.getFloat32(i));
-      return phase === "drop" ? { guards, raiders, hits, bossTenths } : null;
+      return phase === "drop" ? runStats() : null;
     },
     resize,
     interact,
@@ -2546,7 +2551,7 @@ export function createMission(
       alarmAt = -1;
       mixing = false;
       wave = spawned = cleared = delivered = time = 0;
-      guards = raiders = hits = bossTenths = 0;
+      guards = raiders = hits = bossTenths = rescueSeconds = 0;
       result = undefined;
       x = y = yaw = pitch = velocity = protectedUntil = hurt = 0;
       host.rotation.y = 0;

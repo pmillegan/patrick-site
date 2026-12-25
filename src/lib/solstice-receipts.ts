@@ -24,15 +24,19 @@ export function readChallenge(token: unknown) {
   return matches("challenge:" + points, signature) ? Number(points) : null;
 }
 
-export function receiptFor(ticket: string, { guards, raiders, hits, bossTenths }: RunStats) {
-  const value = [guards, raiders, hits, bossTenths].join(".");
+export function receiptFor(
+  ticket: string,
+  { guards, raiders, hits, bossTenths, rescueTenths }: RunStats,
+) {
+  const value = [guards, raiders, hits, bossTenths, rescueTenths].join(".");
   return value + "." + sign("post:" + ticket + ":" + value);
 }
 
 export function readReceipt(ticket: string, receipt: unknown) {
-  if (typeof receipt !== "string" || !/^(\d{1,7}\.){4}[\w-]{43}$/.test(receipt)) return null;
+  if (typeof receipt !== "string" || !/^(\d{1,7}\.){4,5}[\w-]{43}$/.test(receipt)) return null;
   const value = receipt.slice(0, -44);
   if (!matches("post:" + ticket + ":" + value, receipt.slice(-43))) return null;
-  const [guards, raiders, hits, boss_tenths] = value.split(".").map(Number);
-  return { guards, raiders, hits, boss_tenths };
+  // Receipts issued before the rescue bonus remain redeemable for their original total.
+  const [guards, raiders, hits, boss_tenths, rescue_tenths = 900] = value.split(".").map(Number);
+  return { guards, raiders, hits, boss_tenths, rescue_tenths };
 }
