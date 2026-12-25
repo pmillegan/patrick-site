@@ -1,22 +1,56 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+import type { YulelogWorld } from "@/lib/yulelog-world";
 
-const VIDEO_SRC = "/yulelog/hearth.mp4";
-const POSTER_SRC = "/yulelog/hearth.jpg";
+const FIRE_SRC = "/yulelog/hearth.mp4";
 const STORAGE_KEY = "yulelog-watch-ms";
-const MIN_ZOOM = 1.12;
-const MAX_ZOOM = 2.35;
-const DEFAULT_ZOOM = 1.28;
-const FADE_SECONDS = 0.9;
+const LAST_TRACK_KEY = "yulelog-last-track";
 const UI_IDLE_MS = 3800;
+const MIN_FOV = 42;
+const MAX_FOV = 80;
+const DEFAULT_FOV = 68;
+const PORTRAIT_FOV = 78;
+const MAX_YAW = Math.PI;
+const MAX_PITCH = 0.55;
 
-type LookState = {
-  x: number;
-  y: number;
-  zoom: number;
-};
+const MUSIC_TRACKS = [
+  {
+    src: "/yulelog/silent-night.mp3",
+    title: "Silent Night",
+  },
+  {
+    src: "/yulelog/merry-christmas.mp3",
+    title: "We Wish You a Merry Christmas",
+  },
+  {
+    src: "/yulelog/deck-the-halls.mp3",
+    title: "Deck the Halls",
+  },
+  {
+    src: "/yulelog/angels-we-have-heard.mp3",
+    title: "Angels We Have Heard on High",
+  },
+  {
+    src: "/yulelog/oh-holy-night.mp3",
+    title: "O Holy Night",
+  },
+  {
+    src: "/yulelog/jingle-bells.mp3",
+    title: "Jingle Bells",
+  },
+  {
+    src: "/yulelog/o-little-town.mp3",
+    title: "O Little Town of Bethlehem",
+  },
+] as const;
 
 function formatWatchTime(ms: number) {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -53,6 +87,33 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
+function readLastTrackIndex() {
+  try {
+    const raw = localStorage.getItem(LAST_TRACK_KEY);
+    const parsed = raw ? Number(raw) : -1;
+    return Number.isInteger(parsed) ? parsed : -1;
+  } catch {
+    return -1;
+  }
+}
+
+function rememberTrackIndex(index: number) {
+  try {
+    localStorage.setItem(LAST_TRACK_KEY, String(index));
+  } catch {
+    // Ignore private-mode storage failures.
+  }
+}
+
+function chooseStartTrack() {
+  const last = readLastTrackIndex();
+  const choices = MUSIC_TRACKS.map((_, index) => index).filter(
+    (index) => index !== last,
+  );
+  const pool = choices.length > 0 ? choices : MUSIC_TRACKS.map((_, index) => index);
+  return pool[Math.floor(Math.random() * pool.length)] ?? 0;
+}
+
 function readStoredWatchMs() {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
@@ -65,45 +126,39 @@ function readStoredWatchMs() {
 
 export default function YulelogExperience() {
   const stageRef = useRef<HTMLDivElement>(null);
-  const lookRef = useRef<HTMLDivElement>(null);
-  const videoARef = useRef<HTMLVideoElement>(null);
-  const videoBRef = useRef<HTMLVideoElement>(null);
-  const lookState = useRef<LookState>({ x: 0, y: 0, zoom: DEFAULT_ZOOM });
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fireVideoRef = useRef<HTMLVideoElement>(null);
+  const crackleRef = useRef<HTMLVideoElement>(null);
+  const musicRef = useRef<HTMLAudioElement>(null);
+  const worldRef = useRef<YulelogWorld | null>(null);
+  const lookRef = useRef({ yaw: 0, pitch: -0.04, fov: DEFAULT_FOV });
   const dragRef = useRef<{
     pointerId: number;
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
+    lastX: number;
+    lastY: number;
   } | null>(null);
-  const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
-  const watchStartedAt = useRef<number>(0);
+  const pinchRef = useRef<{ distance: number; fov: number } | null>(null);
+  const watchStartedAt = useRef(0);
   const watchAccumulated = useRef(0);
   const watching = useRef(true);
-  const soundOnRef = useRef(false);
-  const reducedMotionRef = useRef(false);
-  const userLookedRef = useRef(false);
-  const uiTimer = useRef<number>(0);
+  const crackleOnRef = useRef(true);
+  const musicOnRef = useRef(true);
+  const musicTrackRef = useRef(0);
+  const startTrackChosen = useRef(false);
+  const uiTimer = useRef(0);
 
   const [watchMs, setWatchMs] = useState(0);
-  const [soundOn, setSoundOn] = useState(false);
+  const [crackleOn, setCrackleOn] = useState(true);
+  const [musicOn, setMusicOn] = useState(true);
   const [uiVisible, setUiVisible] = useState(true);
   const [hintVisible, setHintVisible] = useState(true);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [musicTitle, setMusicTitle] = useState<string>(MUSIC_TRACKS[0].title);
 
   const applyLook = useCallback(() => {
-    const stage = stageRef.current;
-    const look = lookRef.current;
-    if (!stage || !look) {
-      return;
-    }
-    const { width, height } = stage.getBoundingClientRect();
-    const maxX = ((lookState.current.zoom - 1) * width) / 2;
-    const maxY = ((lookState.current.zoom - 1) * height) / 2;
-    lookState.current.x = clamp(lookState.current.x, -maxX, maxX);
-    lookState.current.y = clamp(lookState.current.y, -maxY, maxY);
-    look.style.transform = `translate3d(${lookState.current.x}px, ${lookState.current.y}px, 0) scale(${lookState.current.zoom})`;
+    worldRef.current?.setLook(lookRef.current.yaw, lookRef.current.pitch);
+    worldRef.current?.setFov(lookRef.current.fov);
   }, []);
 
   const bumpUi = useCallback(() => {
@@ -116,6 +171,23 @@ export default function YulelogExperience() {
     }, UI_IDLE_MS);
   }, []);
 
+  const applyLookFromEffect = useEffectEvent(() => {
+    applyLook();
+  });
+
+  const bumpUiFromEffect = useEffectEvent(() => {
+    bumpUi();
+  });
+
+  const playMusicFromEffect = useEffectEvent((trackIndex: number) => {
+    playMusic(trackIndex);
+  });
+
+  const playNextTrackFromEffect = useEffectEvent(() => {
+    playMusic(musicTrackRef.current + 1);
+    setMusicOn(true);
+  });
+
   const persistWatch = useCallback(() => {
     const extra = watching.current ? Date.now() - watchStartedAt.current : 0;
     const total = watchAccumulated.current + extra;
@@ -127,226 +199,200 @@ export default function YulelogExperience() {
     return total;
   }, []);
 
-  useEffect(() => {
-    soundOnRef.current = soundOn;
-    for (const video of [videoARef.current, videoBRef.current]) {
-      if (!video) {
-        continue;
-      }
-      video.muted = !soundOn;
-      video.volume = soundOn ? 1 : 0;
+  const playMusic = useCallback((trackIndex: number) => {
+    const music = musicRef.current;
+    if (!music) {
+      return;
     }
-  }, [soundOn]);
+    musicTrackRef.current =
+      ((trackIndex % MUSIC_TRACKS.length) + MUSIC_TRACKS.length) %
+      MUSIC_TRACKS.length;
+    rememberTrackIndex(musicTrackRef.current);
+    setMusicTitle(MUSIC_TRACKS[musicTrackRef.current].title);
+    music.src = MUSIC_TRACKS[musicTrackRef.current].src;
+    music.loop = false;
+    music.volume = 0.42;
+    void music.play().catch(() => undefined);
+  }, []);
 
   useEffect(() => {
-    reducedMotionRef.current = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
+    crackleOnRef.current = crackleOn;
+    const crackle = crackleRef.current;
+    if (!crackle) {
+      return;
+    }
+    crackle.muted = !crackleOn;
+    crackle.volume = crackleOn ? 0.8 : 0;
+    if (crackleOn) {
+      void crackle.play().catch(() => undefined);
+    }
+  }, [crackleOn]);
+
+  useEffect(() => {
+    musicOnRef.current = musicOn;
+    const music = musicRef.current;
+    if (!music) {
+      return;
+    }
+    if (musicOn) {
+      if (!startTrackChosen.current) {
+        startTrackChosen.current = true;
+        musicTrackRef.current = chooseStartTrack();
+      }
+      playMusic(musicTrackRef.current);
+    } else {
+      music.pause();
+    }
+  }, [musicOn, playMusic]);
+
+  useEffect(() => {
+    const unlockAudio = () => {
+      const music = musicRef.current;
+      if (musicOnRef.current && music?.paused) {
+        if (!music.getAttribute("src") && !music.src) {
+          playMusicFromEffect(musicTrackRef.current);
+        } else {
+          void music.play().catch(() => undefined);
+        }
+      }
+
+      const crackle = crackleRef.current;
+      if (crackleOnRef.current && crackle) {
+        crackle.muted = false;
+        crackle.volume = 0.8;
+        if (crackle.paused) {
+          void crackle.play().catch(() => undefined);
+        }
+      }
+    };
+
+    window.addEventListener("pointerdown", unlockAudio);
+    window.addEventListener("keydown", unlockAudio);
+    window.addEventListener("touchstart", unlockAudio);
+    return () => {
+      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
+      window.removeEventListener("touchstart", unlockAudio);
+    };
+  }, []);
+
+  const startWatchSession = useEffectEvent(() => {
     watchAccumulated.current = readStoredWatchMs();
     watchStartedAt.current = Date.now();
     watching.current = document.visibilityState === "visible";
     setWatchMs(watchAccumulated.current);
-    applyLook();
-    bumpUi();
+    if (window.innerWidth < 720 || window.innerHeight > window.innerWidth) {
+      lookRef.current.fov = PORTRAIT_FOV;
+      applyLookFromEffect();
+    }
+    bumpUiFromEffect();
+  });
+
+  const handleWatchVisibility = useEffectEvent(() => {
+    if (document.visibilityState === "hidden") {
+      watchAccumulated.current = persistWatch();
+      watching.current = false;
+      fireVideoRef.current?.pause();
+      crackleRef.current?.pause();
+      musicRef.current?.pause();
+    } else {
+      watching.current = true;
+      watchStartedAt.current = Date.now();
+      void fireVideoRef.current?.play().catch(() => undefined);
+      if (crackleOnRef.current) {
+        void crackleRef.current?.play().catch(() => undefined);
+      }
+      if (musicOnRef.current) {
+        void musicRef.current?.play().catch(() => undefined);
+      }
+    }
+  });
+
+  const persistWatchEvent = useEffectEvent(() => persistWatch());
+
+  useEffect(() => {
+    startWatchSession();
 
     const onVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        watchAccumulated.current = persistWatch();
-        watching.current = false;
-        videoARef.current?.pause();
-        videoBRef.current?.pause();
-      } else {
-        watching.current = true;
-        watchStartedAt.current = Date.now();
-        const active =
-          (videoARef.current?.style.opacity ?? "1") !== "0"
-            ? videoARef.current
-            : videoBRef.current;
-        void active?.play().catch(() => undefined);
-      }
+      handleWatchVisibility();
+    };
+    const onPageHide = () => {
+      persistWatchEvent();
     };
 
     const timer = window.setInterval(() => {
-      setWatchMs(persistWatch());
+      setWatchMs(persistWatchEvent());
     }, 250);
 
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pagehide", persistWatch);
+    window.addEventListener("pagehide", onPageHide);
 
     return () => {
-      persistWatch();
+      persistWatchEvent();
       window.clearInterval(timer);
       window.clearTimeout(uiTimer.current);
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("pagehide", persistWatch);
-    };
-  }, [applyLook, bumpUi, persistWatch]);
-
-  useEffect(() => {
-    const videoA = videoARef.current;
-    const videoB = videoBRef.current;
-    if (!videoA || !videoB) {
-      return;
-    }
-
-    let active = videoA;
-    let idle = videoB;
-    let fading = false;
-    let frame = 0;
-    let cancelled = false;
-
-    videoA.style.opacity = "1";
-    videoB.style.opacity = "0";
-    videoA.muted = true;
-    videoB.muted = true;
-
-    const playSafe = (video: HTMLVideoElement) => {
-      void video.play().catch(() => undefined);
-    };
-
-    const start = () => {
-      if (cancelled) {
-        return;
-      }
-      setReady(true);
-      playSafe(active);
-    };
-
-    const onReady = () => {
-      if (videoA.readyState >= 2) {
-        start();
-      }
-    };
-
-    const onError = () => setFailed(true);
-
-    videoA.addEventListener("loadeddata", onReady);
-    videoA.addEventListener("error", onError);
-    videoB.addEventListener("error", onError);
-    if (videoA.readyState >= 2) {
-      start();
-    } else {
-      playSafe(videoA);
-    }
-
-    const tick = () => {
-      if (cancelled) {
-        return;
-      }
-      if (
-        !fading &&
-        Number.isFinite(active.duration) &&
-        active.duration > FADE_SECONDS + 0.4 &&
-        active.currentTime >= active.duration - FADE_SECONDS
-      ) {
-        fading = true;
-        idle.currentTime = 0;
-        idle.muted = !soundOnRef.current;
-        idle.volume = 0;
-        playSafe(idle);
-        const fadeStarted = performance.now();
-
-        const fade = (now: number) => {
-          if (cancelled) {
-            return;
-          }
-          const t = clamp((now - fadeStarted) / (FADE_SECONDS * 1000), 0, 1);
-          active.style.opacity = String(1 - t);
-          idle.style.opacity = String(t);
-          if (soundOnRef.current) {
-            active.muted = false;
-            idle.muted = false;
-            active.volume = 1 - t;
-            idle.volume = t;
-          }
-          if (t < 1) {
-            frame = requestAnimationFrame(fade);
-            return;
-          }
-          active.pause();
-          active.currentTime = 0;
-          active.style.opacity = "0";
-          idle.style.opacity = "1";
-          idle.volume = soundOnRef.current ? 1 : 0;
-          const previous = active;
-          active = idle;
-          idle = previous;
-          fading = false;
-          frame = requestAnimationFrame(tick);
-        };
-
-        frame = requestAnimationFrame(fade);
-        return;
-      }
-      frame = requestAnimationFrame(tick);
-    };
-
-    frame = requestAnimationFrame(tick);
-
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-      videoA.removeEventListener("loadeddata", onReady);
-      videoA.removeEventListener("error", onError);
-      videoB.removeEventListener("error", onError);
+      window.removeEventListener("pagehide", onPageHide);
     };
   }, []);
 
   useEffect(() => {
-    let frame = 0;
-    const drift = (now: number) => {
-      if (
-        !reducedMotionRef.current &&
-        !userLookedRef.current &&
-        !dragRef.current &&
-        !pinchRef.current
-      ) {
-        const t = now / 1000;
-        const stage = stageRef.current;
-        if (stage) {
-          const { width, height } = stage.getBoundingClientRect();
-          const roomX = ((lookState.current.zoom - 1) * width) / 2;
-          const roomY = ((lookState.current.zoom - 1) * height) / 2;
-          const targetX = Math.sin(t / 11) * roomX * 0.18;
-          const targetY = Math.cos(t / 14) * roomY * 0.12;
-          lookState.current.x += (targetX - lookState.current.x) * 0.012;
-          lookState.current.y += (targetY - lookState.current.y) * 0.012;
-          applyLook();
+    const canvas = canvasRef.current;
+    const fireVideo = fireVideoRef.current;
+    if (!canvas || !fireVideo) {
+      return;
+    }
+
+    let cancelled = false;
+    void import("@/lib/yulelog-world")
+      .then(({ createYulelogWorld }) => {
+        if (cancelled) {
+          return;
         }
-      }
-      frame = requestAnimationFrame(drift);
+        worldRef.current = createYulelogWorld(canvas, fireVideo);
+        applyLookFromEffect();
+        worldRef.current.resize();
+        setReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFailed(true);
+        }
+      });
+
+    const onResize = () => worldRef.current?.resize();
+    window.addEventListener("resize", onResize);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("resize", onResize);
+      worldRef.current?.dispose();
+      worldRef.current = null;
     };
-    frame = requestAnimationFrame(drift);
-    return () => cancelAnimationFrame(frame);
-  }, [applyLook]);
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const step = event.shiftKey ? 48 : 24;
       if (event.key === "ArrowLeft") {
-        lookState.current.x += step;
+        lookRef.current.yaw = clamp(lookRef.current.yaw + 0.08, -MAX_YAW, MAX_YAW);
       } else if (event.key === "ArrowRight") {
-        lookState.current.x -= step;
+        lookRef.current.yaw = clamp(lookRef.current.yaw - 0.08, -MAX_YAW, MAX_YAW);
       } else if (event.key === "ArrowUp") {
-        lookState.current.y += step;
+        lookRef.current.pitch = clamp(lookRef.current.pitch + 0.05, -MAX_PITCH, MAX_PITCH);
       } else if (event.key === "ArrowDown") {
-        lookState.current.y -= step;
+        lookRef.current.pitch = clamp(lookRef.current.pitch - 0.05, -MAX_PITCH, MAX_PITCH);
       } else if (event.key === "+" || event.key === "=") {
-        lookState.current.zoom = clamp(
-          lookState.current.zoom + 0.08,
-          MIN_ZOOM,
-          MAX_ZOOM,
-        );
+        lookRef.current.fov = clamp(lookRef.current.fov - 3, MIN_FOV, MAX_FOV);
       } else if (event.key === "-" || event.key === "_") {
-        lookState.current.zoom = clamp(
-          lookState.current.zoom - 0.08,
-          MIN_ZOOM,
-          MAX_ZOOM,
-        );
+        lookRef.current.fov = clamp(lookRef.current.fov + 3, MIN_FOV, MAX_FOV);
       } else if (event.key === "0") {
-        lookState.current = { x: 0, y: 0, zoom: DEFAULT_ZOOM };
+        lookRef.current = { yaw: 0, pitch: -0.04, fov: DEFAULT_FOV };
       } else if (event.key === "m" || event.key === "M") {
-        setSoundOn((value) => !value);
+        setMusicOn((value) => !value);
+      } else if (event.key === "n" || event.key === "N") {
+        playNextTrackFromEffect();
+      } else if (event.key === "c" || event.key === "C") {
+        setCrackleOn((value) => !value);
       } else if (event.key === "f" || event.key === "F") {
         if (document.fullscreenElement) {
           void document.exitFullscreen();
@@ -357,51 +403,13 @@ export default function YulelogExperience() {
         return;
       }
       event.preventDefault();
-      userLookedRef.current = true;
-      applyLook();
+      applyLookFromEffect();
       setHintVisible(false);
-      bumpUi();
+      bumpUiFromEffect();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [applyLook, bumpUi]);
-
-  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "mouse" && event.button !== 0) {
-      return;
-    }
-    if ((event.target as HTMLElement).closest("a,button")) {
-      return;
-    }
-    event.currentTarget.setPointerCapture(event.pointerId);
-    userLookedRef.current = true;
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: lookState.current.x,
-      originY: lookState.current.y,
-    };
-    setHintVisible(false);
-    bumpUi();
-  };
-
-  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    bumpUi();
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    lookState.current.x = drag.originX + (event.clientX - drag.startX);
-    lookState.current.y = drag.originY + (event.clientY - drag.startY);
-    applyLook();
-  };
-
-  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
-      dragRef.current = null;
-    }
-  };
+  }, []);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -411,16 +419,11 @@ export default function YulelogExperience() {
 
     const onWheelNative = (event: WheelEvent) => {
       event.preventDefault();
-      const direction = event.deltaY > 0 ? -1 : 1;
-      lookState.current.zoom = clamp(
-        lookState.current.zoom + direction * 0.08,
-        MIN_ZOOM,
-        MAX_ZOOM,
-      );
-      userLookedRef.current = true;
-      applyLook();
+      const direction = event.deltaY > 0 ? 1 : -1;
+      lookRef.current.fov = clamp(lookRef.current.fov + direction * 2.4, MIN_FOV, MAX_FOV);
+      applyLookFromEffect();
       setHintVisible(false);
-      bumpUi();
+      bumpUiFromEffect();
     };
 
     const onTouchStartNative = (event: TouchEvent) => {
@@ -428,10 +431,9 @@ export default function YulelogExperience() {
         const [a, b] = [event.touches[0], event.touches[1]];
         pinchRef.current = {
           distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
-          zoom: lookState.current.zoom,
+          fov: lookRef.current.fov,
         };
         dragRef.current = null;
-        userLookedRef.current = true;
       }
     };
 
@@ -440,12 +442,12 @@ export default function YulelogExperience() {
         event.preventDefault();
         const [a, b] = [event.touches[0], event.touches[1]];
         const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-        lookState.current.zoom = clamp(
-          pinchRef.current.zoom * (distance / pinchRef.current.distance),
-          MIN_ZOOM,
-          MAX_ZOOM,
+        lookRef.current.fov = clamp(
+          pinchRef.current.fov * (pinchRef.current.distance / distance),
+          MIN_FOV,
+          MAX_FOV,
         );
-        applyLook();
+        applyLookFromEffect();
         setHintVisible(false);
       }
     };
@@ -466,69 +468,102 @@ export default function YulelogExperience() {
       stage.removeEventListener("touchmove", onTouchMoveNative);
       stage.removeEventListener("touchend", onTouchEndNative);
     };
-  }, [applyLook, bumpUi]);
+  }, []);
 
-  const toggleFullscreen = () => {
-    if (document.fullscreenElement) {
-      void document.exitFullscreen();
-    } else {
-      void stageRef.current?.requestFullscreen();
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
     }
+    if ((event.target as HTMLElement).closest("a,button")) {
+      return;
+    }
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Some browsers reject capture for synthetic or already-released pointers.
+    }
+    dragRef.current = {
+      pointerId: event.pointerId,
+      lastX: event.clientX,
+      lastY: event.clientY,
+    };
+    setHintVisible(false);
     bumpUi();
+  };
+
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    bumpUi();
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) {
+      return;
+    }
+    const dx = event.clientX - drag.lastX;
+    const dy = event.clientY - drag.lastY;
+    drag.lastX = event.clientX;
+    drag.lastY = event.clientY;
+    lookRef.current.yaw = clamp(lookRef.current.yaw - dx * 0.005, -MAX_YAW, MAX_YAW);
+    lookRef.current.pitch = clamp(lookRef.current.pitch - dy * 0.004, -MAX_PITCH, MAX_PITCH);
+    applyLook();
+  };
+
+  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId === event.pointerId) {
+      dragRef.current = null;
+    }
   };
 
   return (
     <div
       ref={stageRef}
       className="relative h-[100dvh] w-full touch-none overflow-hidden bg-[#090503] select-none"
-      aria-label="Yule log fireplace. Drag to look around the hearth."
+      aria-label="Christmas yule log room. Drag to look around."
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onDoubleClick={() => {
-        lookState.current = { x: 0, y: 0, zoom: DEFAULT_ZOOM };
-        userLookedRef.current = true;
+        lookRef.current = { yaw: 0, pitch: -0.04, fov: DEFAULT_FOV };
         applyLook();
         bumpUi();
       }}
     >
-      <div
-        ref={lookRef}
-        className="absolute inset-0 origin-center will-change-transform"
-      >
-        <video
-          ref={videoARef}
-          className="absolute inset-0 h-full w-full object-cover"
-          src={VIDEO_SRC}
-          poster={POSTER_SRC}
-          playsInline
-          muted
-          preload="auto"
-          aria-hidden="true"
-        />
-        <video
-          ref={videoBRef}
-          className="absolute inset-0 h-full w-full object-cover opacity-0"
-          src={VIDEO_SRC}
-          playsInline
-          muted
-          preload="auto"
-          aria-hidden="true"
-        />
-      </div>
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+      <video
+        ref={fireVideoRef}
+        className="pointer-events-none absolute h-px w-px opacity-0"
+        src={FIRE_SRC}
+        muted
+        autoPlay
+        loop
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+      />
+      <video
+        ref={crackleRef}
+        className="pointer-events-none absolute h-px w-px opacity-0"
+        src={FIRE_SRC}
+        loop
+        autoPlay
+        muted
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+      />
+      <audio
+        ref={musicRef}
+        autoPlay
+        preload="auto"
+        onEnded={() => {
+          if (musicOnRef.current) {
+            playMusic(musicTrackRef.current + 1);
+          }
+        }}
+      />
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_42%,rgba(9,5,3,0.55)_100%)]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-[#090503]/70 to-transparent"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#090503]/75 to-transparent"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_48%,rgba(9,5,3,0.42)_100%)]"
       />
 
       {!ready && !failed ? (
@@ -540,7 +575,7 @@ export default function YulelogExperience() {
       {failed ? (
         <div className="absolute inset-0 grid place-items-center px-6 text-center">
           <p className="max-w-md text-lg text-amber-50">
-            The fire did not catch. Refresh the page and try again.
+            The room did not load. Refresh the page and try again.
           </p>
         </div>
       ) : null}
@@ -577,26 +612,56 @@ export default function YulelogExperience() {
             <p className="text-lg font-semibold tracking-tight text-amber-50 sm:text-xl">
               The Yule Log
             </p>
-            <p className="mt-1 max-w-[16rem] text-sm leading-6 text-amber-100/75 sm:max-w-md">
-              Drag to look around the hearth. Scroll or pinch to lean in.
+            <p className="mt-1 max-w-[18rem] text-sm leading-6 text-amber-100/75 sm:max-w-md">
+              <span className="sm:hidden">Drag to look around. Pinch to lean in.</span>
+              <span className="hidden sm:inline">
+                Drag to look around the room. Scroll or pinch to lean in. Press M
+                to mute, or N for the next song.
+              </span>
             </p>
+            {musicOn ? (
+              <p className="mt-2 text-xs text-amber-100/60">
+                {musicTitle} — Kevin MacLeod
+                (incompetech.com), CC BY
+              </p>
+            ) : null}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 pb-8 sm:pb-0">
             <button
               type="button"
               onClick={() => {
-                setSoundOn((value) => !value);
+                setMusicOn((value) => !value);
                 bumpUi();
               }}
               className="rounded-full border border-amber-100/15 bg-[#140b07]/55 px-4 py-2 text-sm text-amber-50 backdrop-blur-md transition-colors hover:bg-[#140b07]/80"
             >
-              {soundOn ? "Mute crackle" : "Hear the crackle"}
+              {musicOn ? "Mute music" : "Play Christmas music"}
             </button>
             <button
               type="button"
               onClick={() => {
-                lookState.current = { x: 0, y: 0, zoom: DEFAULT_ZOOM };
-                userLookedRef.current = true;
+                playMusic(musicTrackRef.current + 1);
+                setMusicOn(true);
+                bumpUi();
+              }}
+              className="rounded-full border border-amber-100/15 bg-[#140b07]/55 px-4 py-2 text-sm text-amber-50 backdrop-blur-md transition-colors hover:bg-[#140b07]/80"
+            >
+              Next song
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCrackleOn((value) => !value);
+                bumpUi();
+              }}
+              className="rounded-full border border-amber-100/15 bg-[#140b07]/55 px-4 py-2 text-sm text-amber-50 backdrop-blur-md transition-colors hover:bg-[#140b07]/80"
+            >
+              {crackleOn ? "Mute crackle" : "Hear the crackle"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                lookRef.current = { yaw: 0, pitch: -0.04, fov: DEFAULT_FOV };
                 applyLook();
                 bumpUi();
               }}
@@ -606,7 +671,14 @@ export default function YulelogExperience() {
             </button>
             <button
               type="button"
-              onClick={toggleFullscreen}
+              onClick={() => {
+                if (document.fullscreenElement) {
+                  void document.exitFullscreen();
+                } else {
+                  void stageRef.current?.requestFullscreen();
+                }
+                bumpUi();
+              }}
               className="rounded-full border border-amber-100/15 bg-[#140b07]/55 px-4 py-2 text-sm text-amber-50 backdrop-blur-md transition-colors hover:bg-[#140b07]/80"
             >
               Fullscreen
@@ -620,7 +692,7 @@ export default function YulelogExperience() {
           hintVisible && uiVisible ? "opacity-100" : "opacity-0"
         }`}
       >
-        <p className="rounded-full border border-amber-100/15 bg-[#140b07]/5 px-4 py-2 text-xs tracking-[0.18em] text-amber-50/90 uppercase backdrop-blur-md">
+        <p className="rounded-full border border-amber-100/15 bg-[#140b07]/55 px-4 py-2 text-xs tracking-[0.18em] text-amber-50/90 uppercase backdrop-blur-md">
           Drag to look around
         </p>
       </div>

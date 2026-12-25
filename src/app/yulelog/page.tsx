@@ -4,13 +4,13 @@ import { siteUrl } from "@/lib/seo";
 
 const title = "Yule Log";
 const description =
-  "A photoreal Christmas yule log. Watch the fire, look around the hearth, and see how long you have been sitting with it.";
+  "A 3D Christmas living room with a burning yule log. Look around the scene, play holiday music, and see how long you have been watching.";
 const canonicalPath = "/yulelog";
 const previewImage = {
-  url: "/yulelog/hearth.jpg",
+  url: "/yulelog/scene.jpg",
   width: 1920,
   height: 1080,
-  alt: "A yule log burning in a brick fireplace",
+  alt: "A Christmas fireplace with garland and a burning yule log",
 };
 
 export const metadata: Metadata = {
