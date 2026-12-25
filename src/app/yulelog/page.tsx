@@ -7,10 +7,10 @@ const description =
   "A 3D Christmas living room with a burning yule log. Look around the scene, play holiday music, and see how long you have been watching.";
 const canonicalPath = "/yulelog";
 const previewImage = {
-  url: "/yulelog/scene.jpg",
-  width: 1920,
-  height: 1080,
-  alt: "A Christmas fireplace with garland and a burning yule log",
+  url: "/yulelog/scene.jpg?v=2",
+  width: 1200,
+  height: 630,
+  alt: "A Christmas tree beside a glowing fireplace, with a letter for Rudolph on the desk.",
 };
 
 export const metadata: Metadata = {
