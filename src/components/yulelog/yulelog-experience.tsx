@@ -12,7 +12,8 @@ const UI_IDLE_MS = 3800;
 const MIN_FOV = 42;
 const MAX_FOV = 80;
 const DEFAULT_FOV = 68;
-const PORTRAIT_FOV = 78;
+const openingFov = () =>
+  window.innerWidth < 720 || window.innerHeight > window.innerWidth ? 78 : DEFAULT_FOV;
 const MAX_PITCH = 1.32;
 const LOOK_SENSITIVITY_X = 0.0024;
 const LOOK_SENSITIVITY_Y = 0.0021;
@@ -448,10 +449,8 @@ export default function YulelogExperience() {
     watchStartedAt.current = Date.now();
     watching.current = document.visibilityState === "visible";
     setWatchMs(watchAccumulated.current);
-    if (window.innerWidth < 720 || window.innerHeight > window.innerWidth) {
-      lookRef.current.fov = PORTRAIT_FOV;
-      applyLookFromEffect();
-    }
+    lookRef.current.fov = openingFov();
+    applyLookFromEffect();
     bumpUiFromEffect();
   });
 
@@ -539,14 +538,17 @@ export default function YulelogExperience() {
               setMode("room");
               pressedKeys.current.clear();
               syncMoveFromEffect();
-              lookRef.current = { yaw: 0, pitch: 0.08, fov: DEFAULT_FOV };
+              lookRef.current = { yaw: 0, pitch: -0.04, fov: openingFov() };
               applyLookFromEffect();
             }
             if (musicOnRef.current) playMusicFromEffect(musicTrackRef.current);
           },
           (roomLevel, combatLevel) => {
             const crackle = crackleRef.current;
-            if (crackle) crackle.volume = crackleOnRef.current ? 0.8 * roomLevel : 0;
+            if (crackle) {
+              if (phaseRef.current === "return" && roomLevel > 0) crackle.muted = !crackleOnRef.current;
+              crackle.volume = crackleOnRef.current ? 0.8 * roomLevel : 0;
+            }
             scoreLevel.current = 0.46 * combatLevel;
             const music = musicRef.current;
             if (music) music.volume = phaseRef.current === "entry" ? 0.42 * roomLevel : scoreLevel.current;
@@ -562,6 +564,7 @@ export default function YulelogExperience() {
           },
           mobile,
           setMode,
+          openingFov,
         );
         applyLookFromEffect();
         syncMoveFromEffect();

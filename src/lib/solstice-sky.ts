@@ -1,6 +1,8 @@
 import * as T from "three";
 import { fir, lodge, figure, box } from "./solstice-models";
 
+export const doorstep = -12.84;
+
 export function northPole() {
   const scene = new T.Scene();
   scene.fog = new T.FogExp2(0x384882, 0.0128);
@@ -96,6 +98,45 @@ export function northPole() {
   chalet.position.set(0, 0, -16);
   chalet.scale.setScalar(1.4);
   square.add(chalet);
+  // The cabin renders first during the walk inside. Reserve the opening in
+  // the depth buffer so the square draws around that live view.
+  const opening = new T.Mesh(
+    new T.PlaneGeometry(1.5, 2.43),
+    new T.MeshBasicMaterial({ colorWrite: false }),
+  );
+  opening.position.set(0, 1.215, doorstep);
+  opening.renderOrder = -10;
+  opening.visible = false;
+  scene.add(opening);
+  const casing = figure((g) => {
+    for (const side of [-1, 1]) {
+      box(g, 0x502229, side * 0.92, 1.26, 0, 0.35, 2.52, 0.14);
+      box(g, 0xffdfac, side * 0.795, 1.26, 0.08, 0.09, 2.52, 0.09);
+    }
+    box(g, 0x502229, 0, 2.98, 0, 2.19, 1.1, 0.14);
+    box(g, 0xffdfac, 0, 2.48, 0.08, 1.68, 0.1, 0.09);
+    box(g, 0xf1ae49, 0, 2.98, 0.08, 1.57, 0.62, 0.04);
+    for (let i = -1; i <= 1; i++)
+      box(g, 0x502229, i * 0.39, 2.98, 0.12, 0.042, 0.64, 0.05);
+    box(g, 0xf5ffff, 0, 3.57, 0.07, 2.39, 0.17, 0.47);
+  });
+  casing.position.z = doorstep;
+  const door = figure((g) => {
+    box(g, 0x9f1422, 0.75, 1.215, 0, 1.5, 2.43, 0.08);
+    for (const x of [0.41, 1.09]) {
+      for (const [y, h] of [
+        [0.53, 0.76],
+        [1.71, 1.12],
+      ]) {
+        box(g, 0xd73428, x, y, 0.05, 0.54, h, 0.04);
+        box(g, 0x861623, x, y, 0.08, 0.46, h - 0.09, 0.03);
+      }
+    }
+    box(g, 0xf9b44e, 1.33, 1.07, 0.08, 0.12, 0.32, 0.08);
+    box(g, 0xffcd62, 1.26, 1.12, 0.18, 0.24, 0.075, 0.13);
+  });
+  door.position.set(-0.75, 0, doorstep + 0.075);
+  square.add(casing, door);
   const tree = fir();
   const homes = [lodge(0x823344), lodge(0x26546a), lodge(0x60437d)];
   for (const s of [-1, 1]) {
@@ -191,6 +232,8 @@ export function northPole() {
   return {
     scene,
     square,
+    door,
+    opening,
     village,
     chimneys,
     darken(attack: boolean, indoors: boolean) {

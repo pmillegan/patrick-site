@@ -35,7 +35,7 @@ import {
   sleigh,
   workshopElf,
 } from "./solstice-models";
-import { northPole } from "./solstice-sky";
+import { doorstep, northPole } from "./solstice-sky";
 
 type Phase =
   | "entry"
@@ -51,7 +51,8 @@ type Phase =
   | "drop"
   | "return"
   | "medal"
-  | "home";
+  | "home"
+  | "entering";
 export type MissionMode = Phase | "paused";
 type Enemy = {
   model: T.Mesh;
@@ -95,8 +96,8 @@ const dialogue = {
   ],
   medal: [
     40.96,
-    47,
-    "I was wrong, Rudolph. Christmas made it home because of you.",
+    50.56,
+    "Christmas is saved because of you! Please take this medal, and I hope you have a MERRRRY Christmas!",
   ],
 } as const;
 type Cue = keyof typeof dialogue;
@@ -230,7 +231,11 @@ function audioEffects(mobile: boolean) {
 export function createMission(
   renderer: T.WebGLRenderer,
   hud: HTMLCanvasElement,
-  finish: (photo: string) => void,
+  returnHome: (
+    photo: HTMLCanvasElement,
+    view: T.PerspectiveCamera,
+    secondsInside: number,
+  ) => void,
   score: (track: "ground" | "flight" | "return") => void,
   crossThreshold: (view: T.PerspectiveCamera, seconds: number) => void,
   mix: (room: number, score: number) => void,
@@ -338,6 +343,31 @@ export function createMission(
   const house = lodge(0xb23836);
   const gift = wrappedPresent(0xf52637);
   scene.add(house, gift);
+  const podium = figure((g) => {
+    for (let i = 0; i < 3; i++) {
+      const width = 5.44 - i * 0.56;
+      const depth = 3.31 - i * 0.49;
+      box(g, 0x86172d, 0, 0.12 + i * 0.17, -4, width, 0.17, depth);
+      box(
+        g,
+        0xffbc41,
+        0,
+        0.19 + i * 0.17,
+        -4,
+        width + 0.035,
+        0.044,
+        depth + 0.035,
+      );
+    }
+    box(g, 0xaf1235, 0, 0.562, -4, 4.16, 0.04, 2.18);
+    for (const side of [-1, 1]) {
+      box(g, 0xe8b754, side * 2.38, 2.28, -5.1, 0.073, 4.5, 0.073);
+      box(g, 0x9d142d, side * 2.38, 3.02, -5.07, 0.85, 2.78, 0.1);
+      for (const angle of [0, Math.PI / 3, -Math.PI / 3])
+        box(g, 0xffda70, side * 2.38, 3.47, -5, 0.062, 0.68, 0.06, angle);
+    }
+  });
+  scene.add(podium);
   const crowd = new T.Group();
   scene.add(crowd);
   const elf = workshopElf();
@@ -480,7 +510,10 @@ export function createMission(
     recovery = 0;
   let delivered = 0;
   const returnFrom = vector();
-  let photo = "",
+  const walkStart = -5.85;
+  const approachTime = 1.65;
+  const photo = document.createElement("canvas");
+  let photographed = false,
     width = 0,
     height = 0;
   let hoverText = "",
@@ -520,7 +553,7 @@ export function createMission(
       yaw = 0;
       pitch = -0.04;
       x = 0;
-      z = 1;
+      z = walkStart;
       y = velocity = 0;
     }
     if (next === "rescue" || next === "stable") {
@@ -542,13 +575,13 @@ export function createMission(
       score("return");
     }
     if (next === "medal") {
-      team.position.set(0, 0, -4);
+      team.position.set(0, 0.58, -4);
       team.rotation.set(0, 0, 0);
       hero.position.set(0.69, 0, 0);
       host.position.set(-0.68, 0, 0);
       hero.rotation.y = -0.17;
       host.rotation.y = 0.13;
-      sled.position.set(-4, 0, -3);
+      sled.position.set(-4, -0.58, -3);
       sound.play(480, 1200, 1.25, 0.13);
     }
   }
@@ -557,6 +590,9 @@ export function createMission(
   }
   function breakingOut() {
     return phase === "rescue" || phase === "stable";
+  }
+  function locksReady() {
+    return breakingOut() && elapsed > 0.74;
   }
   function interact() {
     if (paused || elapsed < 0.38) return;
@@ -599,7 +635,7 @@ export function createMission(
     key.position.set(talk ? -0.71 : 0.36, 3.24, 2.27);
     key.intensity = talk ? 24 : 12;
     for (const lock of locks) {
-      lock.mesh.visible = bars.visible && lock.hp > 0;
+      lock.mesh.visible = locksReady() && lock.hp > 0;
       lock.mesh.position.set(
         bars.position.x + 1.48 * bars.scale.x * lock.side,
         1.57,
@@ -676,6 +712,7 @@ export function createMission(
       hit = 0.13;
       burst(point, 0xffb229, 5);
       if (--lock.hp === 0) {
+        lock.mesh.visible = false;
         detonate(point, 1.05);
         if (party.locks.every((l) => l.hp === 0)) {
           transition(phase === "rescue" ? "brief" : "santa");
@@ -700,7 +737,12 @@ export function createMission(
   }
   function support(dt: number) {
     ambush.beam.visible = false;
-    const runway = phase === "launch" ? 1 - ease((elapsed - 2.64) / 0.62) : 0;
+    const runway =
+      phase === "return"
+        ? ease((elapsed - 1.84) / 0.45)
+        : phase === "launch"
+          ? 1 - ease((elapsed - 2.64) / 0.62)
+          : 0;
     const step =
       phase === "launch"
         ? time * 8 + Math.min(0, elapsed - 3.26) * 4
@@ -708,7 +750,9 @@ export function createMission(
     stride(
       hero,
       step,
-      airborne() || phase === "launch" || phase === "return",
+      airborne() ||
+        phase === "launch" ||
+        (phase === "return" && elapsed < 3.85),
       runway,
     );
     santaShot -= dt;
@@ -935,9 +979,8 @@ export function createMission(
   resize();
 
   function takePhoto() {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 640;
-    const print = canvas.getContext("2d")!;
+    photo.width = photo.height = 640;
+    const print = photo.getContext("2d")!;
     const source = renderer.domElement;
     const edge = Math.min(source.width, source.height);
     print.fillStyle = "#fff5dc";
@@ -954,10 +997,10 @@ export function createMission(
       562,
     );
     print.fillStyle = "#653227";
-    print.font = "italic 32px Georgia";
+    print.font = "italic 39px Georgia";
     print.textAlign = "center";
-    print.fillText("Santa & me   ·   Christmas Eve", 320, 621);
-    photo = canvas.toDataURL("image/jpeg", 0.91);
+    print.fillText("Rudolph & Santa", 320, 621);
+    photographed = true;
   }
 
   function spawn(heavy: boolean) {
@@ -1431,7 +1474,7 @@ export function createMission(
     z = clamp(
       z -
         (Math.cos(yaw) * input.forward + Math.sin(yaw) * input.strafe) * speed,
-      -12.72,
+      doorstep + 2.15,
       10,
     );
     velocity -= dt * 12;
@@ -1439,6 +1482,23 @@ export function createMission(
     if (!y) velocity = 0;
     camera.position.set(x, 1.62 + y, z);
     camera.rotation.set(pitch, yaw, 0, "YXZ");
+    if (Math.abs(x) < 1.35 && z < doorstep + 2.54) {
+      yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+      transition("entering");
+    }
+  }
+
+  function approachLodge() {
+    const align = ease(elapsed / 0.84);
+    const t = Math.min(1, elapsed / approachTime);
+    camera.position.set(
+      x * (1 - align),
+      1.62 + y * (1 - align) + 0.024 * Math.sin(t * Math.PI * 6),
+      T.MathUtils.lerp(z, doorstep, t * (0.65 + 0.35 * t)),
+    );
+    camera.rotation.set(pitch * (1 - align), yaw * (1 - align), 0, "YXZ");
+    world.door.rotation.y = -1.64 * ease((elapsed - 0.09) / 0.83);
+    mixEntry(ease((elapsed - 0.32) / 2.35), 1 - ease(elapsed / 2.55));
   }
 
   function landPresent(at: T.Vector3) {
@@ -1495,7 +1555,11 @@ export function createMission(
         burst(gift.position, 0xffcf3b, 60);
         sound.play(997, 1480, 0.52, 0.113);
       }
-      if (elapsed >= 3.05) transition("return");
+      if (elapsed >= 3.05) {
+        transition("return");
+        cinematic(0);
+        return;
+      }
     }
     hero.position.y = Math.sin(time * 4) * 0.085;
     const dropView =
@@ -1517,6 +1581,7 @@ export function createMission(
   }
 
   function cinematic(dt: number) {
+    if (phase === "return" && elapsed >= 4.38) transition("medal");
     if (phase === "launch") {
       const t = elapsed;
       launch.animate(t, camera, flightHeight);
@@ -1545,24 +1610,55 @@ export function createMission(
       }
       if (t >= launchDuration) transition("flight");
     } else if (phase === "return") {
-      const t = ease(elapsed / 9);
-      team.position.set(returnFrom.x * (1 - t), returnFrom.y * (1 - t), -5 * t);
-      team.rotation.x = -Math.sin(t * Math.PI) * 0.27;
-      camera.position.set(
-        9 * Math.sin(Math.PI * t),
-        team.position.y + 4,
-        team.position.z + 10,
+      // Flare just above the carpet, kick up snow on contact and brake
+      // along the runners before cutting to the presentation.
+      const touchdown = 2.15;
+      const slide = Math.max(0, elapsed - touchdown);
+      const brake = Math.min(1, slide / 1.7);
+      const approach = Math.max(0, 1 - elapsed / touchdown);
+      const bounce = Math.abs(Math.sin(slide * 14)) * Math.exp(-7 * slide);
+      team.position.set(
+        returnFrom.x * approach ** 2,
+        returnFrom.y * (0.7 * approach ** 2 + 0.3 * approach) + 0.18 * bounce,
+        9.75 + 15 * touchdown * approach - 12.75 * brake * (2 - brake),
       );
-      camera.lookAt(team.position.x, team.position.y + 1, -7);
-      if (elapsed >= 9) transition("medal");
+      team.rotation.set(
+        -0.35 * approach + 0.065 * Math.sin(Math.PI * brake),
+        0,
+        0,
+      );
+      hero.position.y = 0.072 * Math.sin(time * 10) * (1 - brake);
+      if (elapsed >= touchdown && elapsed - dt < touchdown) {
+        sound.impact(0.54, 1.25, 1200);
+        sound.play(139, 39, 0.42, 0.26);
+      }
+      if (slide > 0 && brake < 1) {
+        for (const side of [-1, 1])
+          burst(
+            point.set(side * 0.67, 0.13, team.position.z + 1.26),
+            0xdaefff,
+            Math.ceil(5 * (1 - brake)),
+          );
+      }
+      const track = ease(elapsed / 3.85);
+      camera.position.set(
+        5.1 + 1.68 * track,
+        3.85 - 1.48 * track,
+        5.68 - 13.2 * track,
+      );
+      camera.lookAt(
+        team.position.x,
+        team.position.y + 1.03,
+        team.position.z - 1.06,
+      );
     } else {
       const t = ease(elapsed / 8);
       camera.position.set(
         Math.sin(t * Math.PI) * 3,
-        2.4 - t * 0.95,
+        2.98 - t * 0.95,
         5 - 6.23 * t,
       );
-      camera.lookAt(0, 1.27, -3.62);
+      camera.lookAt(0, 1.85, -3.62);
       const award = ease((elapsed - 4) / 2.42);
       medal.position.set(-0.77 * (1 - award), 1.82 - 0.845 * award, 0.843);
       medal.rotation.y = (1 - award) * Math.PI * 4;
@@ -1573,7 +1669,27 @@ export function createMission(
           5,
         );
       }
-      if (elapsed >= 15 && photo) transition("home");
+      // After the shutter, crane past Rudolph's shoulder and settle at
+      // eye level on the carpet. Start walking from this exact pose.
+      if (elapsed > 10.8) {
+        const glide = ease((elapsed - 10.8) / 4.2);
+        const arc = Math.sin(Math.PI * glide);
+        camera.position.set(
+          1.82 * arc,
+          2.03 - 0.41 * glide + 1.33 * arc,
+          T.MathUtils.lerp(-1.23, walkStart, glide),
+        );
+        camera.lookAt(
+          0,
+          T.MathUtils.lerp(
+            1.85,
+            1.62 + Math.tan(-0.04) * (walkStart - doorstep),
+            glide,
+          ),
+          T.MathUtils.lerp(-3.62, doorstep, glide),
+        );
+      }
+      if (elapsed >= 15 && photographed) transition("home");
     }
   }
 
@@ -1752,36 +1868,38 @@ export function createMission(
           );
         }
       } else if (breakingOut()) {
-        const left = party.locks.filter((l) => l.hp).length;
         title =
           phase === "rescue"
             ? "DETENTION    /    SANTA LOCATED"
             : "LAUNCH BAY    /    TEAM CAPTURED";
-        objective =
-          phase === "rescue"
-            ? "Shoot the locks to free Santa"
-            : "Shoot the locks to release the reindeer";
-        panel(
-          left +
-            " lock" +
-            (left === 1 ? "" : "s") +
-            (mobile
-              ? " left    ·    Drag to aim and fire"
-              : " left    ·    Aim at the gold diamonds and hold fire"),
-          height - 99,
-        );
-        for (const lock of party.locks) {
-          if (!lock.hp) continue;
-          projected.copy(lock.at).project(camera);
-          const px = (1 + projected.x) * middle,
-            py = (1 - projected.y) * height * 0.5;
-          label(
-            "▼",
-            clamp(px, 17, width - 17),
-            clamp(py - height * 0.09, 104, height - 134),
-            "#ffd246",
-            22,
+        if (locksReady()) {
+          const left = party.locks.filter((l) => l.hp).length;
+          objective =
+            phase === "rescue"
+              ? "Shoot the locks to free Santa"
+              : "Shoot the locks to release the reindeer";
+          panel(
+            left +
+              " lock" +
+              (left === 1 ? "" : "s") +
+              (mobile
+                ? " left    ·    Drag to aim and fire"
+                : " left    ·    Aim at the gold diamonds and hold fire"),
+            height - 99,
           );
+          for (const lock of party.locks) {
+            if (!lock.hp) continue;
+            projected.copy(lock.at).project(camera);
+            const px = (1 + projected.x) * middle,
+              py = (1 - projected.y) * height * 0.5;
+            label(
+              "▼",
+              clamp(px, 17, width - 17),
+              clamp(py - height * 0.09, 104, height - 134),
+              "#ffd246",
+              22,
+            );
+          }
         }
       } else if (phase === "yard") {
         if (!advance) {
@@ -2032,10 +2150,13 @@ export function createMission(
           "#ffda62",
           compact ? 15 : 18,
         );
+    } else if (phase === "entering") {
+      if (!paused) return;
     } else if (phase === "home") {
       title = "CHRISTMAS MORNING";
       objective = "Walk through the lodge door";
-      direction = Math.atan2(x, z + 12) - yaw;
+      ctx.globalAlpha = ease(elapsed / 0.55);
+      direction = Math.atan2(x, z - doorstep) - yaw;
       hoverText =
         Math.abs(Math.sin(direction)) < 0.18 && Math.cos(direction) > 0
           ? "↑"
@@ -2043,7 +2164,7 @@ export function createMission(
             ? "←"
             : "→";
       panel(
-        hoverText + "   " + Math.ceil(Math.hypot(x, z + 12)) + " m",
+        hoverText + "   " + Math.ceil(Math.hypot(x, z - doorstep)) + " m",
         height - 79,
       );
     } else if (phase === "launch") {
@@ -2065,9 +2186,11 @@ export function createMission(
     } else {
       title = "THE ORDER OF THE NORTHERN LIGHTS";
       objective =
-        elapsed < 2.55
-          ? "“I was wrong, Rudolph.”"
-          : "“Christmas made it home because of you.”";
+        elapsed < 3.15
+          ? "“Christmas is saved because of you!"
+          : elapsed < 5.03
+            ? "Please take this medal,"
+            : "and I hope you have a MERRRRY Christmas!”";
     }
     if (phase === "boss" && elapsed < 5 && !recovery)
       panel(
@@ -2086,9 +2209,11 @@ export function createMission(
       ctx.fillStyle = shield < 35 ? "#ff6573" : "#7bffed";
       ctx.fillRect(middle - bar / 2, 12, (bar * shield) / 100, 5);
     }
+    if (phase === "medal") ctx.globalAlpha = 1 - ease((elapsed - 10) / 1.1);
     label(title, middle, 33, "#ffdb84", compact ? 12 : 15);
     label(objective, middle, 65, "#fffcf5", compact ? 18 : 23);
-    if (!compact)
+    ctx.globalAlpha = 1;
+    if (!compact && phase !== "entering")
       label("P   Pause     M   Music", width - 22, 32, "#b6cadc", 12, "right");
     if (phase === "medal" && elapsed > 10 && elapsed < 10.4) {
       ctx.fillStyle = "rgba(255,255,255," + (1 - (elapsed - 10) / 0.4) + ")";
@@ -2163,17 +2288,22 @@ export function createMission(
       if (phase === "ambush") patrol();
       if (wave >= 2) stageRescue();
     } else if (phase === "home") walk(dt);
+    else if (phase === "entering") approachLodge();
     else if (airborne()) fly(dt);
     else cinematic(dt);
     party.group.visible = inside && wave >= 2 && !advance;
     boss.hull.visible = phase === "boss";
     if (!boss.hull.visible) boss.beam.beam.visible = false;
-    if (phase === "home" && Math.abs(x) < 1.48 && z < -11.72) {
-      finish(photo);
-      return;
+    const entering = phase === "entering";
+    world.opening.visible = entering;
+    if (entering) {
+      drawHud();
+      returnHome(photo, camera, elapsed - approachTime);
+      if (camera.position.z - doorstep < camera.near) return;
     }
     const flying = airborne();
     const inSquare = !flying && phase !== "launch" && phase !== "return";
+    const landed = phase === "return" && team.position.y < 0.75;
     const launching = phase === "launch";
     launch.rig.visible = launching;
     world.square.visible = !launching && !flying && !inside;
@@ -2183,7 +2313,7 @@ export function createMission(
     noseGlow.distance = 6;
     bunkerScene.root.visible = inside;
     bunkerScene.passage.visible = phase === "entry";
-    world.darken(phase !== "medal" && phase !== "home", inside);
+    world.darken(phase !== "medal" && phase !== "home" && !entering, inside);
     renderer.toneMappingExposure = inside ? 0.84 : flying ? 0.83 : 0.96;
     gun.base.visible =
       phase === "entry" ||
@@ -2191,10 +2321,14 @@ export function createMission(
       phase === "yard" ||
       breakingOut();
     if (phase === "entry") sneak(dt);
-    crowd.visible = phase === "medal" || phase === "return" || phase === "home";
-    for (const [i, elf] of crowd.children.entries())
+    crowd.visible =
+      phase === "medal" || phase === "return" || phase === "home" || entering;
+    for (const [i, elf] of crowd.children.entries()) {
+      elf.visible = phase !== "return" || elf.position.x < 0;
       elf.position.y = Math.abs(Math.sin(4 * time + i)) * 0.22;
-    team.visible = !inside && phase !== "home";
+    }
+    podium.visible = phase === "medal";
+    team.visible = !inside && phase !== "home" && !entering;
     // Keep Santa out of the chase camera until it clears the back of the sleigh.
     host.visible =
       (!flying && phase !== "launch") ||
@@ -2213,15 +2347,17 @@ export function createMission(
     support(dt);
     for (const { model, disc } of shadows) {
       disc.visible =
-        (inSquare || (launching && elapsed < 3.8)) &&
+        (inSquare || landed || (launching && elapsed < 3.8)) &&
         team.visible &&
         model.visible;
       if (!disc.visible) continue;
-      disc.material.opacity = launching
-        ? 0.48 * (1 - ease((elapsed - 2.7) / 1.1))
-        : 0.31;
+      disc.material.opacity = landed
+        ? 0.31 * (1 - ease(team.position.y / 0.75))
+        : launching
+          ? 0.48 * (1 - ease((elapsed - 2.7) / 1.1))
+          : 0.31;
       model.getWorldPosition(disc.position);
-      disc.position.y = 0.043;
+      disc.position.y = podium.visible && model !== sled ? 0.59 : 0.043;
     }
     if (
       phase === "yard" ||
@@ -2235,7 +2371,7 @@ export function createMission(
       if (
         phase === priorPhase &&
         firing &&
-        (!breakingOut() || elapsed > 0.74) &&
+        (!breakingOut() || locksReady()) &&
         (phase !== "boss" || !boss.dying) &&
         cooldown <= 0 &&
         recovery <= 0 &&
@@ -2285,10 +2421,15 @@ export function createMission(
       run.update(elapsed, team.position, camera.aspect, landPresent);
     }
     effects.update(dt, camera, scroll);
+    if (entering) {
+      renderer.autoClear = false;
+      renderer.clearDepth();
+    }
     renderer.render(scene, camera);
+    if (entering) renderer.autoClear = true;
     if (phase === "entry" && camera.position.x < hallDoor.x + 1.62)
       crossThreshold(camera, elapsed);
-    if (phase === "medal" && elapsed >= 10 && !photo) takePhoto();
+    if (phase === "medal" && elapsed >= 10 && !photographed) takePhoto();
     drawHud();
   }
 
@@ -2323,14 +2464,15 @@ export function createMission(
       for (let i = 0; i < 3; i++) spawn(false);
       patrol();
       paused = firing = false;
-      photo = "";
+      photographed = false;
+      world.door.rotation.y = 0;
       transition("entry");
     },
     move(forward: number, strafe: number, sprint: boolean) {
       Object.assign(input, { forward, strafe, sprint });
     },
     look(dx: number, dy: number) {
-      if (paused || phase === "entry") return;
+      if (paused || phase === "entry" || phase === "entering") return;
       if (phase === "flight" || phase === "boss") {
         aimX = clamp(aimX - dx * 1.33, -0.97, 0.97);
         aimY = clamp(aimY + dy * 1.8, -0.93, 0.93);

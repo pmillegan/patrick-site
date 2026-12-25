@@ -1,3 +1,4 @@
+import { doorstep } from "./solstice-sky";
 import { hallDoor } from "./solstice-bunker";
 import { createMission, type MissionMode } from "./solstice-mission";
 import * as THREE from "three";
@@ -1272,6 +1273,7 @@ export function createYulelogWorld(
   onNote: (state: "away" | "near" | "reading") => void,
   mobile: boolean,
   onMode:(mode: MissionMode)=>void,
+  openingFov: () => number,
 ): YulelogWorld {
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -1595,23 +1597,24 @@ export function createYulelogWorld(
 
   addFramedPicture(room, pictures[0], [-2.55, 2.02, -3.92], 0, [0.62, 0.76]);
   const oldPrint = addFramedPicture(room, pictures[1], [2.55, 2.02, -3.92], 0, [0.62, 0.76]);
-  const memoryKey = "yulelog-solstice-portrait";
-  let portraitFrame: THREE.Group | undefined;
-  function hangPhoto(data: string) {
-    if (!data.startsWith("data:image/jpeg;base64,")) return;
-    const texture = new THREE.TextureLoader().load(data);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    pictures.push(texture);
+  const portraitAt: [number, number, number] = [2.16, 1.91, -3.92];
+  let portraitTexture: THREE.CanvasTexture | undefined;
+  // This visit's medal ceremony is the only source for the victory portrait.
+  function hangPhoto(photo: HTMLCanvasElement) {
+    if (portraitTexture) {
+      portraitTexture.image = photo;
+      portraitTexture.needsUpdate = true;
+      return;
+    }
+    portraitTexture = new THREE.CanvasTexture(photo);
+    portraitTexture.colorSpace = THREE.SRGBColorSpace;
+    pictures.push(portraitTexture);
     oldPrint.visible = false;
-    if (portraitFrame) portraitFrame.visible = false;
-    portraitFrame = addFramedPicture(room, texture, [2.55, 1.82, -3.92], 0, [1.08, 1.08]);
-    const print = portraitFrame.children.at(-1) as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
-    print.material.emissiveMap = texture;
-    print.material.emissive.setScalar(0.68);
+    const frame = addFramedPicture(room, portraitTexture, portraitAt, 0, [0.92, 0.92]);
+    const print = frame.children.at(-1) as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+    print.material.emissiveMap = portraitTexture;
+    print.material.emissive.setScalar(0.6);
   }
-  try {
-    hangPhoto(localStorage.getItem(memoryKey) ?? "");
-  } catch { /* Storage is optional. */ }
   addFramedPicture(room, pictures[2], [-4.52, 2.08, -1.7], Math.PI / 2, [0.46, 0.58]);
   addFramedPicture(room, pictures[3], [-4.52, 2.08, 1.85], Math.PI / 2, [0.46, 0.58]);
   addFramedPicture(room, pictures[4], [4.52, 2.08, 2.35], -Math.PI / 2, [0.46, 0.58]);
@@ -1869,23 +1872,62 @@ export function createYulelogWorld(
     scene.background = roomBackground;
     outdoors.visible = true;
   }
-  function returnHome(photo: string) {
-    active = false;
-    hinge.rotation.y = spill.intensity = 0;
-    fireLight.shadow.needsUpdate = true;
-    bloom.strength = 0.14;
+  let walkingIn = false;
+  function returnHome(photo: HTMLCanvasElement, view: THREE.PerspectiveCamera, seconds: number) {
+    if (!walkingIn) {
+      walkingIn = true;
+      hinge.visible = false;
+      spill.intensity = 0;
+      fireLight.shadow.needsUpdate = true;
+      bloom.strength = 0.14;
+      hangPhoto(photo);
+    }
+
+    // Match the two sides of the doorway, then follow the edge of the rug
+    // around the tree. Hold the new portrait in frame before facing the fire.
+    const { smoothstep, lerp } = THREE.MathUtils;
+    const t = Math.max(0, seconds);
+    const step = 1 - (1 - Math.min(1, t / 4.1)) ** 2;
+    const turn = smoothstep(t, 0.42, 3.7);
+    const settle = smoothstep(t, 4.95, 7.25);
+    const focus = smoothstep(t, 2, 4.18) * (1 - settle);
+    const eye = portrait ? PORTRAIT_EYE_HEIGHT : EYE_HEIGHT;
+    const px = lerp(-4.65, START_X, step) - (view.position.z - doorstep);
+    const pz = 0.2 + view.position.x + (START_Z - 0.2) * smoothstep(t, 0, 1.55)
+      + (portrait ? (PORTRAIT_START_Z - START_Z) * smoothstep(t, 1.25, 4.1) : 0);
+    const py = lerp(view.position.y, eye, smoothstep(t, 0, 1.65))
+      + 0.024 * Math.sin(t * 11.42) * (1 - step);
+    const [frameX, frameY, frameZ] = portraitAt;
+    const distance = Math.hypot(px - frameX, pz - frameZ);
+    const photoYaw = Math.atan2(px - frameX, pz - frameZ);
+    const photoPitch = Math.atan2(frameY - py, distance);
+    camera.position.set(px, py, pz);
+    camera.rotation.set(
+      lerp(lerp(view.rotation.x, photoPitch, turn), START_PITCH, settle),
+      lerp(lerp(view.rotation.y - Math.PI / 2, photoYaw, turn), START_YAW, settle),
+      0, "YXZ",
+    );
+    // Fit the entire frame on narrow phones too.
+    const photoFov = THREE.MathUtils.radToDeg(2 * Math.atan(
+      0.765 / (distance * Math.min(1, camera.aspect)),
+    ));
+    camera.fov = lerp(lerp(view.fov, openingFov(), turn), photoFov, focus);
+    camera.updateProjectionMatrix();
+    if (t > 0.6 && !hinge.visible) {
+      hinge.visible = true;
+      hinge.rotation.y = 0;
+      fireLight.shadow.needsUpdate = true;
+    }
     renderer.toneMappingExposure = 0.96;
-    hangPhoto(photo);
-    try {
-      localStorage.setItem(memoryKey, photo);
-    } catch { /* Still display the photo for this visit. */ }
+    renderRoom(timer.getElapsed());
+    if (t < 7.25) return;
+
+    active = walkingIn = false;
+    yaw = START_YAW;
+    pitch = START_PITCH;
+    moveForward = moveStrafe = 0;
+    sprinting = false;
     placeAtStart();
-    walked = true;
-    posX = 2.46;
-    posZ = -1.18;
-    yaw = 0;
-    pitch = 0.08;
-    applyCamera();
     onPhase("room");
   }
 
@@ -1959,6 +2001,11 @@ export function createYulelogWorld(
       }
       applyCamera();
     }
+    renderRoom(t);
+    frame = requestAnimationFrame(animate);
+  };
+
+  function renderRoom(t: number) {
     const flicker =
       0.72 +
       Math.sin(t * 11.3) * 0.12 +
@@ -2021,8 +2068,7 @@ export function createYulelogWorld(
     snowAttr.needsUpdate = true;
 
     composer.render();
-    frame = requestAnimationFrame(animate);
-  };
+  }
   frame = requestAnimationFrame(animate);
 
   return {
