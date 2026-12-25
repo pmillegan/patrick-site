@@ -1,5 +1,12 @@
 import * as T from "three";
-import { box, figure, pilot, santa, sleigh } from "./solstice-models";
+import {
+  box,
+  captiveSanta,
+  figure,
+  pilot,
+  santa,
+  sleigh,
+} from "./solstice-models";
 
 export function tracer(color: number) {
   const beam = new T.Mesh(
@@ -46,6 +53,7 @@ export function rescueParty() {
   const transport = sleigh();
   transport.position.set(1.93, 0, -1.42);
   transport.rotation.y = 0.94;
+  const barSpacing = 0.435;
   const bars = figure((g) => {
     for (const side of [-1, 1]) {
       box(g, 0x111b28, side * 1.64, 1.64, 0, 0.24, 3.34, 0.5);
@@ -64,7 +72,7 @@ export function rescueParty() {
       box(g, 0x323c47, 0, 1.63 + side * 1.56, 0, 3.44, 0.2, 0.43);
     }
     for (let i = -3; i <= 3; i++)
-      box(g, 0x606b76, i * 0.435, 1.6, 0, 0.076, 3, 0.09);
+      if (i) box(g, 0x606b76, i * barSpacing, 1.6, 0, 0.076, 3, 0.09);
   });
   const field = figure((g) => {
     for (let i = 0; i < 5; i++)
@@ -73,6 +81,12 @@ export function rescueParty() {
   field.material.emissive.setHex(0xff1a00);
   bars.add(field);
   bars.position.z = 1.22;
+  // Leave Santa's face visible between his hands. Restore the center
+  // rail in the wider stall so the spacing stays even.
+  const centerBar = figure((g) => box(g, 0x606b76, 0, 1.6, 0, 0.076, 3, 0.09));
+  bars.add(centerBar);
+  const captive = captiveSanta(barSpacing, bars.position.z);
+  group.add(captive.group);
   const locks = [-1, 1].map((side) => {
     const mesh = new T.Mesh(
       new T.OctahedronGeometry(0.305),
@@ -93,6 +107,8 @@ export function rescueParty() {
   const wings = (["Comet", "Cupid", "Dasher", "Vixen"] as const).map(
     (name, i) => {
       const model = deer.clone();
+      const neck = model.getObjectByName("neck")!;
+      const hoof = model.getObjectByName("front")!.children[i % 2];
       const beam = tracer(0x4effb9);
       const jet = figure((g) => {
         for (const s of [-1, 1]) {
@@ -112,6 +128,23 @@ export function rescueParty() {
       return {
         name,
         model,
+        fidget(time: number, captive: boolean) {
+          if (!captive) {
+            neck.rotation.set(0, 0, 0);
+            hoof.rotation.x = 0;
+            return;
+          }
+          // Stagger short double pawing motions and glances down the lane.
+          const t = time * (1.6 + i * 0.19) + i * 2.4;
+          const beat = t % (2 * Math.PI);
+          const paw = beat < Math.PI ? Math.sin(beat * 2) ** 2 : 0;
+          hoof.rotation.x = -0.77 * paw;
+          neck.rotation.set(
+            0.16 * Math.sin(t * 1.9) - 0.21 * paw,
+            0.45 * Math.sin(t + 0.8 * Math.cos(t * 1.4)),
+            0.09 * Math.sin(t * 2.2),
+          );
+        },
         beam,
         exhaust,
         side: i % 2 ? 1 : -1,
@@ -122,5 +155,17 @@ export function rescueParty() {
       };
     },
   );
-  return { group, captain, weapon, wall, transport, bars, locks, wings, key };
+  return {
+    group,
+    captain,
+    captive,
+    weapon,
+    wall,
+    transport,
+    bars,
+    centerBar,
+    locks,
+    wings,
+    key,
+  };
 }

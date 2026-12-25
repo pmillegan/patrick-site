@@ -302,7 +302,7 @@ function santaHead(g: T.Group) {
   }
 }
 
-export function santa() {
+export function santa(pose: "standing" | "captive" = "standing") {
   return figure((g) => {
     // A tapered black compression shirt inside an open, fur-lined flight vest.
     sculpt(g, leather, [
@@ -356,7 +356,7 @@ export function santa() {
       box(g, gold, 0.234 * s, 1.252, 0.285, 0.019, 0.457, 0.022, s * -0.142);
       for (let i = 0; i < 3; i++)
         oval(g, gold, 0.293 * s, 1.133 + i * 0.107, 0.269, 0.017);
-      santaArm(g, s);
+      if (pose === "standing") santaArm(g, s);
       oval(g, 0xa60e21, 0.22 * s, 0.683, 0, 0.179, 0.336, 0.193).rotation.z =
         s * 0.219;
       rod(g, leather, 0.282 * s, 0.303, 0, 0.155, 0.408).rotation.z = s * 0.12;
@@ -388,15 +388,98 @@ export function santa() {
         0.012,
       ).rotation.z = a;
     }
-    santaHead(g);
+    if (pose === "standing") santaHead(g);
   });
 }
 
+// Keep the gloves wrapped around the same two bars as Santa leans and pulls.
+export function captiveSanta(barSpacing: number, barZ: number) {
+  const group = new T.Group();
+  const body = santa("captive");
+  body.position.set(0, 0.025, 0.45);
+  const head = figure(santaHead);
+  head.geometry.translate(0, -1.81, 0);
+  head.position.y = 1.81;
+  body.add(head);
+  group.add(body);
+
+  const length = 0.436;
+  const arms = [-1, 1].map((side) => {
+    const upper = figure((g) => {
+      oval(g, 0xe08b56, 0, 0, 0, 0.196, 0.193, 0.202);
+      oval(g, skin, 0, length * 0.51, 0, 0.165, 0.284, 0.161);
+    });
+    const lower = figure((g) => {
+      oval(g, 0xd9804c, 0, 0.125, 0, 0.146, 0.255, 0.148);
+      rod(g, leather, 0, 0.314, 0, 0.137, 0.178);
+      for (const y of [0.242, 0.371]) rod(g, gold, 0, y, 0, 0.14, 0.021);
+    });
+    const glove = figure((g) => {
+      oval(g, leather, side * 0.035, 0, -0.055, 0.147, 0.155, 0.13);
+      for (let i = 0; i < 4; i++) {
+        const y = 0.093 - i * 0.062;
+        oval(g, 0x352f39, 0, y, 0.066, 0.102, 0.037, 0.056);
+        oval(g, brass, side * 0.038, y, 0.118, 0.017);
+      }
+      oval(g, leather, -side * 0.087, 0.06, 0.025, 0.049, 0.091, 0.056);
+    });
+    glove.position.set(side * barSpacing, 1.86 + side * 0.055, barZ);
+    group.add(upper, lower, glove);
+    return { upper, lower, glove, side };
+  });
+  const up = new T.Vector3(0, 1, 0);
+  const reach = new T.Vector3();
+  const bend = new T.Vector3();
+  return {
+    group,
+    animate(t: number, calling: boolean) {
+      const pull = Math.sin(4.2 * t + 0.75 * Math.sin(2.1 * t));
+      const effort = calling ? 1 : 0.55;
+      body.rotation.set(
+        0.045 + effort * 0.058 * pull,
+        0,
+        0.056 * Math.sin(2.2 * t),
+      );
+      head.rotation.set(
+        -body.rotation.x - 0.1 * effort * Math.cos(6.4 * t),
+        0.28 * Math.sin(2.45 * t),
+        -body.rotation.z * 0.6,
+      );
+      body.updateMatrix();
+      for (const { side, upper, lower, glove } of arms) {
+        const shoulder = upper.position
+          .set(side * 0.56, 1.53, 0)
+          .applyMatrix4(body.matrix);
+        const hand = glove.position;
+        // The elbow lies on the circle halfway between shoulder and grip.
+        reach.subVectors(hand, shoulder);
+        const radius = Math.sqrt(
+          Math.max(0, length ** 2 - reach.lengthSq() / 4),
+        );
+        bend.set(side, -1, 0).projectOnPlane(reach).setLength(radius);
+        const elbow = lower.position.lerpVectors(shoulder, hand, 0.5).add(bend);
+        upper.quaternion.setFromUnitVectors(
+          up,
+          reach.subVectors(elbow, shoulder).normalize(),
+        );
+        lower.quaternion.setFromUnitVectors(
+          up,
+          reach.subVectors(hand, elbow).normalize(),
+        );
+      }
+    },
+  };
+}
+
 export function pilot() {
+  const fur = 0xa15830;
   const body = figure((g) => {
-    const fur = 0xa15830;
     oval(g, fur, 0, 0.81, 0, 0.37, 0.4, 0.63);
     oval(g, cream, 0, 0.85, -0.58, 0.15, 0.175, 0.13);
+    for (const side of [-1, 1])
+      box(g, 0xa32536, side * 0.235, 0.98, 0, 0.08, 0.08, 1.07);
+  });
+  const head = figure((g) => {
     oval(g, fur, 0, 1.16, 0.43, 0.265, 0.52, 0.27).rotation.x = 0.2;
     oval(g, 0x0aa7a7, 0, 1.24, 0.44, 0.322, 0.115, 0.319);
     oval(g, fur, 0, 1.62, 0.57, 0.355, 0.344, 0.353);
@@ -416,20 +499,26 @@ export function pilot() {
       rod(g, brass, s * 0.277, 2.261, 0.487, 0.037, 0.31).rotation.z =
         s * 0.246;
       rod(g, brass, s * 0.597, 2.39, 0.487, 0.039, 0.193);
-      box(g, 0xa32536, s * 0.235, 0.98, 0, 0.08, 0.08, 1.07);
     }
     oval(g, gold, 0, 1.944, 0.785, 0.126);
     oval(g, 0xfffac0, 0, 1.944, 0.862, 0.09);
   });
+  head.name = "neck";
+  head.position.set(0, 1.04, 0.38);
+  head.geometry.translate(0, -1.04, -0.38);
+  body.add(head);
   for (const z of [-0.37, 0.37]) {
-    const legs = figure((g) => {
-      for (const s of [-1, 1]) {
-        rod(g, 0xa15830, 0.19 * s, -0.35, 0, 0.085, 0.7);
-        rod(g, ink, 0.19 * s, -0.653, 0, 0.108, 0.176);
-      }
-    });
+    const legs = new T.Group();
     legs.position.set(0, 0.758, z);
     legs.name = z < 0 ? "hind" : "front";
+    const leg = figure((g) => {
+      rod(g, fur, 0, -0.35, 0, 0.085, 0.7);
+      rod(g, ink, 0, -0.653, 0, 0.108, 0.176);
+    });
+    const other = leg.clone();
+    leg.position.x = -0.19;
+    other.position.x = 0.19;
+    legs.add(leg, other);
     body.add(legs);
   }
   return body;

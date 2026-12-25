@@ -74,6 +74,7 @@ const pickupAt = 7.28;
 
 // One recording, cut at the breaths between Santa's lines (seconds).
 const dialogue = {
+  help: [50.56, 53.96, "Help! Rudolph, help!"],
   entry: [0, 3.85, "They’ve got me. Rudolph, can you hear me?"],
   brief: [
     4.1,
@@ -257,6 +258,7 @@ export function createMission(
   const boss = dreadnought();
   scene.add(party.group, santaBeam.beam, boss.hull, boss.beam.beam);
   for (const wing of party.wings) scene.add(wing.model, wing.beam.beam);
+  let helpUntil = 0;
   let santaShot = 0,
     radio = 0,
     loss: keyof typeof hitTimes = "Dasher",
@@ -602,6 +604,7 @@ export function createMission(
       transition("yard");
       sound.play(440, 880, 0.29);
     } else if (phase === "santa") {
+      for (const wing of party.wings) wing.fidget(time, false);
       transition("launch");
       score("flight");
       hero.rotation.y = host.rotation.y = Math.PI;
@@ -628,6 +631,10 @@ export function createMission(
     group.visible = wave >= 2 && !advance;
     group.position.set(0, 0, base - 13.4);
     bars.visible = prison && !talk;
+    party.centerBar.visible = stable;
+    party.captive.group.visible = bars.visible && !stable;
+    if (party.captive.group.visible)
+      party.captive.animate(time, time < helpUntil);
     bars.scale.x = stable ? 1.82 : 1;
     bars.position.x = stable ? -0.95 : 0;
     transport.visible = stable;
@@ -645,7 +652,8 @@ export function createMission(
       lock.mesh.getWorldPosition(lock.at);
     }
     if (stable) {
-      wings.forEach(({ model }, i) => {
+      wings.forEach(({ model, fidget }, i) => {
+        fidget(time, bars.visible);
         model.visible = group.visible;
         model.position.set(
           -2.95 + 1.34 * i,
@@ -657,7 +665,7 @@ export function createMission(
     }
     const escort = fighting && wave >= 3;
     weapon.visible = escort || talk;
-    captain.visible = !stable || talk || escort;
+    captain.visible = talk || escort;
     party.wall.visible = escort;
     captain.rotation.z = 0;
     weapon.position.x = -0.66;
@@ -1109,7 +1117,7 @@ export function createMission(
       spawnIn = 0.35;
       shield = 100;
       sound.stopVoice();
-      radio = 0;
+      helpUntil = radio = 0;
       if (phase === "boss") transition("boss");
       if (phase === "yard") {
         x = yaw = pitch = 0;
@@ -1125,6 +1133,10 @@ export function createMission(
       if (advance >= 1) {
         advance = 0;
         wave++;
+        if (wave === 2) {
+          helpUntil = time + dialogue.help[1] - dialogue.help[0];
+          void sound.speak("help");
+        }
         shield = Math.min(100, shield + 36);
         cleared = spawned = 0;
         spawnIn = 0;
@@ -1937,6 +1949,8 @@ export function createMission(
             "#ff6843",
             compact ? 20 : 28,
           );
+        if (wave === 2 && time < helpUntil)
+          panel("SANTA    /    " + dialogue.help[2], mobile ? 106 : 115);
         if (!mobile && wave >= 3 && !advance)
           label(
             "SANTA    /    COVERING FIRE",
@@ -2451,7 +2465,7 @@ export function createMission(
       z = 8;
       shield = 100;
       spawnIn = 0.35;
-      santaShot = flak = radio = 0;
+      helpUntil = santaShot = flak = radio = 0;
       for (const [i, wing] of party.wings.entries()) {
         wing.down = wing.volley = wing.flashUntil = 0;
         wing.shot = 0.39 + i * 0.32;
