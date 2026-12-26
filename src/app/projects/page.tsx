@@ -5,7 +5,7 @@ import { projectLinks } from "@/data/site";
 import { socialMetadata } from "@/lib/seo";
 
 const projectsDescription =
-  "Projects by Patrick Millegan: Untoil, Shopify customer accounts, Keap Athletics, Cash Game Host, USC guest lectures, and more.";
+  "Projects by Patrick Millegan: Untoil, Shopify customer accounts, Yule Log, Keap Athletics, Cash Game Host, USC guest lectures, and more.";
 
 export const metadata: Metadata = {
   title: "Projects",
@@ -152,7 +152,9 @@ export default function ProjectsPage() {
                         <div className="grid grid-cols-3 gap-1.5">
                           {project.mediaLinks?.map((item) => {
                             const tileThumbnailUrl =
-                              item.thumbnailUrl ?? (item.platform === "youtube" ? getYoutubeThumbnailUrl(item.url) : null);
+                              item.thumbnailUrl ??
+                              (item.platform === "screenshot" ? item.url : null) ??
+                              (item.platform === "youtube" ? getYoutubeThumbnailUrl(item.url) : null);
 
                             return (
                               <a

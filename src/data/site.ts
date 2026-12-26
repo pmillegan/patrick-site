@@ -20,7 +20,7 @@ export type ProjectLink = {
   mediaLinks?: Array<{
     label: string;
     url: string;
-    platform: "youtube" | "spotify" | "article";
+    platform: "youtube" | "spotify" | "article" | "screenshot";
     thumbnailUrl?: string;
   }>;
 };
@@ -78,6 +78,20 @@ export const projectLinks: ProjectLink[] = [
     faviconDomain: "usc.edu",
     description:
       "Guest lecturing on product management at the USC Marshall School of Business.",
+  },
+  {
+    name: "Yule Log",
+    url: "/yulelog",
+    iconImageUrl: "/favicon-96x96.png",
+    role: "Creator",
+    years: "2026",
+    description:
+      "A browser game that starts with a quiet night by the fire. Play as Rudolph, rescue Santa, and lead the sleigh on Christmas Eve.",
+    mediaLinks: [
+      { label: "Rescue Santa", url: "/yulelog/rescue-santa.jpg", platform: "screenshot" },
+      { label: "Takeoff", url: "/yulelog/sleigh-takeoff.jpg", platform: "screenshot" },
+      { label: "Sleigh flight", url: "/yulelog/sleigh-flight.jpg", platform: "screenshot" },
+    ],
   },
   {
     name: "Keap Athletics",
